@@ -6791,6 +6791,16 @@
         }
       }
     },
+    "The watch responded, but pairing timed out. Connect again and confirm pairing on both devices when prompted." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウォッチから応答がありましたが、ペアリングが時間切れになりました。もう一度接続し、確認画面が出たら両方の端末でペアリングを承認してください。"
+          }
+        }
+      }
+    },
     "The watch restarts into recovery firmware, where only firmware updates are available." : {
       "localizations" : {
         "ja" : {
@@ -7121,6 +7131,16 @@
         }
       }
     },
+    "This watch did not provide the Bluetooth service the iPhone app needs. If it is running recovery or older firmware, check the watch in the Pebble app on a Mac." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhoneからの接続に必要なBluetoothサービスが見つかりませんでした。リカバリーモードや古いファームウェアで起動している場合は、MacのPebbleアプリでウォッチの状態を確認してください。"
+          }
+        }
+      }
+    },
     "This watch does not have the app installed and will refuse a line for it. Install the app first." : {
       "localizations" : {
         "ja" : {
@@ -7157,16 +7177,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このウォッチのファームウェアは通知をフィルタできないため、対応したウォッチが接続するまでルールはここに保存されます。"
-          }
-        }
-      }
-    },
-    "This watch's firmware is too old to connect to the iPhone app. Update its firmware from the Pebble app on a Mac, then connect it here again." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このウォッチのファームウェアは古いため、iPhoneアプリには接続できません。MacのPebbleアプリでファームウェアをアップデートしてから、ここでもう一度接続してください。"
           }
         }
       }

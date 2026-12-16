@@ -54,6 +54,8 @@ public enum WatchConnectionError: Error, Equatable, Sendable {
     case connectionAlreadyInProgress
     case connectionFailed
     case connectionTimedOut
+    /// The watch answered the connectivity read, but the bond did not complete.
+    case pairingTimedOut
     case protocolNegotiationFailed
     case disconnected
     /// The link kept coming up and the handshake kept dying, so the app stopped
@@ -82,7 +84,7 @@ public enum WatchConnectionError: Error, Equatable, Sendable {
     public var isWorthAnotherAttempt: Bool {
         switch self {
         case .bluetoothUnavailable, .bluetoothUnsupported, .permissionDenied, .disconnected,
-             .handshakeKeptFailing, .pairingRemovedByWatch, .watchServicesOutOfDate,
+             .handshakeKeptFailing, .pairingRemovedByWatch, .pairingTimedOut, .watchServicesOutOfDate,
              .watchFirmwareTooOldForiOS:
             false
         case .scanAlreadyInProgress, .watchNotFound, .connectionAlreadyInProgress,

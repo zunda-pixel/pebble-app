@@ -23,6 +23,8 @@ public extension WatchConnectionError {
             "The watch connection failed. Move the watch closer and try again."
         case .connectionTimedOut:
             "The watch did not respond in time."
+        case .pairingTimedOut:
+            "The watch responded, but pairing timed out. Connect again and confirm pairing on both devices when prompted."
         case .protocolNegotiationFailed:
             "The watch does not expose the expected Pebble connection service."
         case .disconnected:
@@ -34,7 +36,7 @@ public extension WatchConnectionError {
         case .watchServicesOutOfDate:
             "This iPhone is holding an out-of-date copy of the watch's Bluetooth services. Forget the watch in Settings > Bluetooth, then add it again here."
         case .watchFirmwareTooOldForiOS:
-            "This watch's firmware is too old to connect to the iPhone app. Update its firmware from the Pebble app on a Mac, then connect it here again."
+            "This watch did not provide the Bluetooth service the iPhone app needs. If it is running recovery or older firmware, check the watch in the Pebble app on a Mac."
         }
     }
 
