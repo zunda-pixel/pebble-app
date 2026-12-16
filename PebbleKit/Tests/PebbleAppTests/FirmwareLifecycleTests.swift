@@ -336,7 +336,8 @@ struct FirmwareLifecycleTests {
         client.nextFirmwareTransferEndsWithTheLink = true
 
         let transfer = Task { try await model.performFirmwareUpdate(package, on: connection) }
-        while model.firmwareUpdateTask == nil { try await Task.sleep(for: .milliseconds(5)) }
+        // The transfer task can exist before the client is waiting for a disconnect.
+        while client.nextFirmwareTransferEndsWithTheLink { try await Task.sleep(for: .milliseconds(5)) }
         await model.discardPendingFirmwareUpdate(watchID: watchID)
 
         #expect(client.disconnectedWatches.map(\.id) == [watchID])
