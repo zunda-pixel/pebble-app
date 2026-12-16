@@ -37,6 +37,9 @@ struct WatchesContent<Destination: View>: View {
     var feedback: FeatureFeedback?
     var addWatch: () -> Void
     @ViewBuilder var destination: (WatchSummary) -> Destination
+    #if os(macOS)
+    @ScaledMetric(relativeTo: .body) private var twoLineRowHeight: CGFloat = 44
+    #endif
 
     var body: some View {
         List {
@@ -60,11 +63,18 @@ struct WatchesContent<Destination: View>: View {
                             destination(watch)
                         } label: {
                             WatchListRow(watch: watch)
+                                #if os(macOS)
+                                .fixedSize(horizontal: false, vertical: true)
+                                #endif
                         }
                     }
                 }
             }
         }
+        #if os(macOS)
+        // Reserve both lines even when the first connection has no battery reading yet.
+        .environment(\.defaultMinListRowHeight, twoLineRowHeight)
+        #endif
         .navigationTitle(Text("Watches"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
