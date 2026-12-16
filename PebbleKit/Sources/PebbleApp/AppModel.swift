@@ -821,9 +821,6 @@ public final class AppModel {
     // and drops the link a few seconds after connecting.
     func synchronizeEverything(on connection: WatchConnection) async {
         if connection.watch.isRunningRecoveryFirmware {
-            watches.feedback = .failure(
-                "This watch started its recovery firmware. It works again once PebbleOS is installed."
-            )
             await DiagnosticLog.shared.record(
                 .error,
                 category: "connection",

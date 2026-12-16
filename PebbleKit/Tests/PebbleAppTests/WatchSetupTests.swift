@@ -27,6 +27,49 @@ struct WatchSetupTests {
     }
 
     @Test
+    func theFirmwareStepWaitsThroughDisconnectAndRecoveryUntilNormalFirmwareAnswers() {
+        var progress = WatchSetupProgress(
+            isRunningRecoveryFirmware: true,
+            permissions: PhonePermissions(),
+            startAt: .firmware
+        )
+        progress.updateFirmware(isRunningRecoveryFirmware: nil)
+        #expect(progress.step == .firmware)
+        progress.updateFirmware(isRunningRecoveryFirmware: true)
+        #expect(progress.step == .firmware)
+        progress.updateFirmware(isRunningRecoveryFirmware: false)
+        #expect(progress.step == .permissions)
+        #expect(progress.steps == [.welcome, .permissions, .finished])
+        progress.advance()
+        #expect(progress.step == .finished)
+    }
+
+    @Test
+    func aLateReconnectKeepsThePermissionPageOpen() {
+        var progress = WatchSetupProgress(
+            isRunningRecoveryFirmware: true,
+            permissions: PhonePermissions(),
+            startAt: .firmware
+        )
+        progress.advance()
+        progress.updateFirmware(isRunningRecoveryFirmware: false)
+        #expect(progress.step == .permissions)
+        #expect(progress.index == 1)
+    }
+
+    @Test
+    func normalFirmwareGoesStraightToFinishedWhenAllPermissionsAreSettled() {
+        var progress = WatchSetupProgress(
+            isRunningRecoveryFirmware: true,
+            permissions: PhonePermissions(calendar: .allowed, reminders: .allowed, location: .allowed, health: .allowed),
+            startAt: .firmware
+        )
+        progress.updateFirmware(isRunningRecoveryFirmware: false)
+        #expect(progress.step == .finished)
+        #expect(progress.index == progress.steps.count - 1)
+    }
+
+    @Test
     func thePermissionScreenIsSkippedWhenThereIsNothingLeftToAsk() {
         let steps = WatchSetupStep.steps(
             isRunningRecoveryFirmware: false,

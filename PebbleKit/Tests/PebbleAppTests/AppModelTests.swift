@@ -177,7 +177,16 @@ struct AppModelTests {
         // The recovery firmware rejects these endpoints and drops the link
         // when it is flooded with them.
         #expect(client.reorderedApplicationIDs.isEmpty)
-        #expect(model.watches.feedback != nil)
+        #expect(WatchSummary(watchID: discovered.id, model: model).isRunningRecoveryFirmware)
+        #expect(model.watches.feedback == nil)
+
+        await model.disconnect(watchID: discovered.id)
+        client.connectsAsRecoveryFirmware = false
+        await model.connect(to: discovered)
+        let restored = WatchSummary(watchID: discovered.id, model: model)
+        #expect(restored.isConnected)
+        #expect(!restored.isRunningRecoveryFirmware)
+        #expect(model.watches.feedback == nil)
     }
 
     @Test

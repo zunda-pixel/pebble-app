@@ -28,6 +28,37 @@ enum WatchSetupStep: String, Equatable, Identifiable, CaseIterable {
     }
 }
 
+struct WatchSetupProgress {
+    private(set) var steps: [WatchSetupStep]
+    private(set) var index: Int
+    var step: WatchSetupStep { steps[index] }
+
+    init(isRunningRecoveryFirmware: Bool?, permissions: PhonePermissions, startAt: WatchSetupStep = .welcome) {
+        steps = WatchSetupStep.steps(
+            isRunningRecoveryFirmware: isRunningRecoveryFirmware == true,
+            permissions: permissions
+        )
+        index = steps.firstIndex(of: startAt) ?? 0
+    }
+
+    mutating func updateFirmware(isRunningRecoveryFirmware: Bool?) {
+        // A reboot drops the link. Only a new version response can retire the firmware step.
+        guard let isRunningRecoveryFirmware else { return }
+        if isRunningRecoveryFirmware {
+            if step == .welcome, !steps.contains(.firmware) {
+                steps.insert(.firmware, at: index + 1)
+            }
+        } else if let firmware = steps.firstIndex(of: .firmware) {
+            steps.remove(at: firmware)
+            if index > firmware { index -= 1 }
+        }
+    }
+
+    mutating func advance() {
+        if index + 1 < steps.count { index += 1 }
+    }
+}
+
 extension PhonePermissionKind {
     /// Leaves out what is settled and what no answer here could change: a phone
     /// with no health data, or a refusal a watch policy made.
@@ -55,21 +86,17 @@ extension PhonePermissionKind {
 /// here is the sentence that goes in front of it.
 struct WatchSetupView<FirmwareDestination: View>: View {
     var watchName: String
-    var isRunningRecoveryFirmware: Bool
+    var isRunningRecoveryFirmware: Bool?
     var permissions: PhonePermissions
     var request: (PhonePermissionKind) async -> Void
     /// Read again after each answer: the system tells nobody what was chosen.
     var readPermissions: () -> PhonePermissions = { PhonePermissions.current() }
     var openSettings: () -> Void = { openPrivacySettings() }
-    /// Which step to open on, so a preview can show the one it is about.
-    var startAt: WatchSetupStep = .welcome
     @ViewBuilder var firmwareDestination: () -> FirmwareDestination
     var finish: () -> Void
 
-    // Settled when the flow opens. Rebuilding it as answers arrive would take
-    // the step being read out from under the reader.
-    @State private var steps: [WatchSetupStep]
-    @State private var stepIndex: Int
+    // Permission answers must not remove the page the reader is on.
+    @State private var progress: WatchSetupProgress
     @State private var isAsking = false
     /// What the toggles are drawn from, so an answer shows on the screen that
     /// asked for it.
@@ -77,7 +104,7 @@ struct WatchSetupView<FirmwareDestination: View>: View {
 
     init(
         watchName: String,
-        isRunningRecoveryFirmware: Bool,
+        isRunningRecoveryFirmware: Bool?,
         permissions: PhonePermissions,
         request: @escaping (PhonePermissionKind) async -> Void,
         readPermissions: @escaping () -> PhonePermissions = { PhonePermissions.current() },
@@ -92,26 +119,20 @@ struct WatchSetupView<FirmwareDestination: View>: View {
         self.request = request
         self.readPermissions = readPermissions
         self.openSettings = openSettings
-        self.startAt = startAt
         self.firmwareDestination = firmwareDestination
         self.finish = finish
-        let steps = WatchSetupStep.steps(
+        _progress = State(initialValue: WatchSetupProgress(
             isRunningRecoveryFirmware: isRunningRecoveryFirmware,
-            permissions: permissions
-        )
-        _steps = State(initialValue: steps)
-        _stepIndex = State(initialValue: steps.firstIndex(of: startAt) ?? 0)
+            permissions: permissions,
+            startAt: startAt
+        ))
         _granted = State(initialValue: permissions)
-    }
-
-    private var step: WatchSetupStep {
-        steps.indices.contains(stepIndex) ? steps[stepIndex] : .welcome
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                ProgressView(value: Double(stepIndex + 1), total: Double(max(steps.count, 1)))
+                ProgressView(value: Double(progress.index + 1), total: Double(progress.steps.count))
                     .padding([.horizontal, .top])
                 page
             }
@@ -122,13 +143,16 @@ struct WatchSetupView<FirmwareDestination: View>: View {
                 }
             }
         }
+        .onChange(of: isRunningRecoveryFirmware) { _, recovery in
+            progress.updateFirmware(isRunningRecoveryFirmware: recovery)
+        }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 460)
         #endif
     }
 
     @ViewBuilder private var page: some View {
-        switch step {
+        switch progress.step {
         case .welcome:
             WatchSetupPage(
                 systemImage: "applewatch.radiowaves.left.and.right",
@@ -213,11 +237,11 @@ struct WatchSetupView<FirmwareDestination: View>: View {
     }
 
     private func advance() {
-        guard stepIndex + 1 < steps.count else {
+        guard progress.step != .finished else {
             finish()
             return
         }
-        stepIndex += 1
+        progress.advance()
     }
 
     private func allow(_ kind: PhonePermissionKind) {
@@ -327,7 +351,7 @@ struct WatchSetupSheet: View {
     var body: some View {
         WatchSetupView(
             watchName: watch.name,
-            isRunningRecoveryFirmware: watch.isRunningRecoveryFirmware,
+            isRunningRecoveryFirmware: watch.isConnected ? watch.isRunningRecoveryFirmware : nil,
             permissions: context.permissions,
             request: { await model.requestPhonePermission($0) },
             firmwareDestination: { FirmwareView(model: model, watchID: context.watchID) },
