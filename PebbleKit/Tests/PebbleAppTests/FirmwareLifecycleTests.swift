@@ -5,11 +5,44 @@ import SwiftUI
 import Testing
 import ZIPFoundation
 @testable import PebbleApp
+#if os(macOS)
+import AppKit
+#endif
 
 /// Choosing and starting a firmware update.
 @Suite
 @MainActor
 struct FirmwareLifecycleTests {
+    #if os(macOS)
+    @Test(arguments: [false, true])
+    func softwareUpdateLaysOutBeforeTheCatalogueArrives(inRecovery: Bool) {
+        let content = FirmwareContent(
+            installedVersion: inRecovery ? "v4.9.142" : "v4.48.0",
+            isConnected: true,
+            isRunningRecoveryFirmware: inRecovery,
+            availableRelease: nil,
+            downloadedFirmware: nil,
+            journal: nil,
+            progress: nil,
+            feedback: nil,
+            requiresConfirmation: false,
+            checkForUpdates: {},
+            download: {},
+            installDownloaded: {},
+            installFile: { _ in },
+            confirmRecovery: {},
+            resume: {},
+            cancel: {},
+            discard: {}
+        )
+        // The grouped form visits its sections during layout, not at initialization.
+        let host = NSHostingView(rootView: NavigationStack { content })
+        host.frame = NSRect(x: 0, y: 0, width: 815, height: 560)
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize.height > 0)
+    }
+    #endif
+
     private func makeModel(client: any WatchClient, directory: URL, watchStore: SavedWatchStore? = nil) -> AppModel {
         AppModel(
             client: client,
