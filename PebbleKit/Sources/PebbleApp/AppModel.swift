@@ -294,6 +294,9 @@ public final class AppModel {
     /// Whether the health data arriving answers the reader's own request.
     @ObservationIgnored var isHealthSyncRequestedByReader = false
     @ObservationIgnored var firmwareUpdateTask: Task<Void, any Error>?
+    /// Recovery installs sent over a link that has not dropped since: the
+    /// watch has yet to restart, so what it says it holds is still the old one.
+    @ObservationIgnored var recoveryInstallsAwaitingLinkDrop: Set<WatchID> = []
     /// Which `performFirmwareUpdate` call holds the one update that may run.
     /// Taken before its first suspension, where `firmwareUpdateTask` can only be
     /// set after several.
@@ -701,6 +704,7 @@ public final class AppModel {
     /// Drops the work a watch was in the middle of when its link went, and the
     /// library operation that was driving it.
     func clearBusyOperationState(on connection: WatchConnection) {
+        recoveryInstallsAwaitingLinkDrop.remove(connection.watch.id)
         connection.cancelApplicationFetch()
         connection.endTransfer()
         watchesAwaitingApplicationSynchronization.insert(connection.watch.id)

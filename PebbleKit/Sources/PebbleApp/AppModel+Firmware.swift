@@ -55,7 +55,10 @@ extension AppModel {
                 previousVersion: target.firmwareVersion,
                 targetVersion: package.manifest.firmware.versionTag,
                 packageFileName: try await firmwarePackageStore.fileName(keeping: url),
-                packageSHA256: package.sha256
+                packageSHA256: package.sha256,
+                expectedRecovery: package.manifest.firmware.type == .recovery
+                    ? FirmwareBuildIdentity(endOfImage: package.firmware)
+                    : nil
             )
             try await pendingFirmwareUpdateStore.save(journal)
             firmware[watchID].journal = journal
@@ -320,6 +323,13 @@ extension AppModel {
             category: "firmware",
             message: "the watch took the firmware and is restarting"
         )
+        if firmware[watchID].journal?.expectedRecovery != nil {
+            // Kept, package and all, until the watch is back to say which
+            // recovery firmware it holds: that answer is the only result a
+            // recovery install has, and a refused one is tried again from here.
+            recoveryInstallsAwaitingLinkDrop.insert(watchID)
+            return
+        }
         do {
             try await pendingFirmwareUpdateStore.clear(watchID: watchID)
         } catch {
@@ -339,10 +349,59 @@ extension AppModel {
     /// transfer finishes, and the copy held here is what the screens read: left
     /// at `awaitingRestart` it offers Stop and Try Again for an update that is
     /// over, and the watch's own row goes on saying an update is waiting.
-    func noteFirmwareUpdateFinished(on watch: ConnectedWatch) {
-        guard firmware[watch.id].journal?.phase == .awaitingRestart else { return }
+    func noteFirmwareUpdateFinished(on watch: ConnectedWatch) async {
+        guard let journal = firmware[watch.id].journal, journal.phase == .awaitingRestart else { return }
+        if let expected = journal.expectedRecovery {
+            await noteRecoveryInstallResult(expecting: expected, on: watch)
+            return
+        }
         firmware[watch.id].journal = nil
         firmware[watch.id].feedback = nil
+    }
+
+    /// A recovery install changes nothing about the firmware the watch runs,
+    /// so the link coming back says only that it restarted. What it holds in
+    /// its recovery partition says whether the install happened.
+    private func noteRecoveryInstallResult(
+        expecting expected: FirmwareBuildIdentity,
+        on watch: ConnectedWatch
+    ) async {
+        // The battery level arrives through here too, carrying the version the
+        // watch gave before it restarted — which names the old recovery
+        // firmware, and would read as a refusal.
+        guard !recoveryInstallsAwaitingLinkDrop.contains(watch.id) else { return }
+        let found = watch.version.recoveryFirmware
+        guard found != expected else {
+            do {
+                try await pendingFirmwareUpdateStore.clear(watchID: watch.id)
+            } catch {
+                await DiagnosticLog.shared.record(
+                    .error,
+                    category: "firmware",
+                    message: "the finished update's journal could not be cleared: \(error)"
+                )
+            }
+            firmware[watch.id].journal = nil
+            firmware[watch.id].feedback = .success("The watch now holds the recovery firmware that was sent.")
+            await DiagnosticLog.shared.record(
+                category: "firmware",
+                message: "the watch reports the recovery firmware that was sent: \(expected.versionTag)"
+            )
+            return
+        }
+        await DiagnosticLog.shared.record(
+            .error,
+            category: "firmware",
+            message: "expected recovery firmware \(expected.versionTag) (\(expected.timestamp)), the watch reports "
+                + (found.map { "\($0.versionTag) (\($0.timestamp))" } ?? "none it can read")
+        )
+        try? await pendingFirmwareUpdateStore.updatePhase(.failed, watchID: watch.id)
+        firmware[watch.id].journal?.phase = .failed
+        // The firmware answers with zeroes when the partition fails its CRC,
+        // which is a watch with no way back if its firmware stops starting.
+        firmware[watch.id].feedback = found == nil
+            ? .failure("The watch cannot read its recovery firmware. Keep it charged, do not restart it into recovery, and send the recovery firmware again.")
+            : .failure("The watch restarted without installing the recovery firmware. It still holds the one it had.")
     }
 
     /// The package on disk has done its job. Left there it keeps telling the
@@ -381,11 +440,18 @@ extension AppModel {
             )
             return
         }
+        // A recovery install waiting to be checked is not one that stopped:
+        // `noteFirmwareUpdateFinished` settles it, and has by now if it could.
+        guard journal.phase != .awaitingRestart else { return }
         firmware[watch.id].journal = journal
         guard journal.phase.mayStartUnattended else {
-            firmware[watch.id].feedback = .failure(
-                "The firmware update stopped part-way. Resume it when you are ready."
-            )
+            // What the watch said about a recovery install as it came back
+            // says more than this does, and was said a moment ago.
+            if journal.expectedRecovery == nil || firmware[watch.id].feedback == nil {
+                firmware[watch.id].feedback = .failure(
+                    "The firmware update stopped part-way. Resume it when you are ready."
+                )
+            }
             return
         }
         if package.manifest.firmware.type == .recovery {

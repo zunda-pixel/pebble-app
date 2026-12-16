@@ -1,5 +1,41 @@
 import Algorithms
+public import Foundation
 import MemberwiseInit
+
+/// Which build a firmware image is: the fields of the `FirmwareMetadata` every
+/// image ends with (PebbleOS's `firmware_metadata.h`) that differ between
+/// builds.
+///
+/// Two builds of one commit share all three — the timestamp is the commit's —
+/// so equal identities do not prove equal images. Telling those apart needs
+/// the image's CRC, which the version response does not carry.
+@MemberwiseInit(.public)
+public struct FirmwareBuildIdentity: Codable, Equatable, Hashable, Sendable {
+    public var timestamp: UInt32
+    public var versionTag: String
+    public var commit: String
+
+    static let metadataLength = 47
+
+    /// Read from the image itself rather than its manifest: the watch answers
+    /// with what it reads from the same place in its recovery partition.
+    public init?(endOfImage image: Data) {
+        self.init(metadata: [UInt8](image.suffix(Self.metadataLength)), timestampIsBigEndian: false)
+    }
+
+    /// Nil for metadata this app cannot read: zeroes, which is what the watch
+    /// sends for a recovery partition that failed its CRC
+    /// (`prv_version_copy_flash_fw_metadata` in `system/version.c`), or a
+    /// structure version other than the one these offsets are for.
+    init?(metadata: [UInt8], timestampIsBigEndian: Bool) {
+        guard metadata.count == Self.metadataLength, metadata[46] == 1 else { return nil }
+        let stamp = metadata[0..<4]
+        timestamp = (timestampIsBigEndian ? Array(stamp) : Array(stamp.reversed()))
+            .reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        versionTag = String(decoding: metadata[4..<36].prefix { $0 != 0 }, as: UTF8.self)
+        commit = String(decoding: metadata[36..<44].prefix { $0 != 0 }, as: UTF8.self)
+    }
+}
 
 @MemberwiseInit(.public)
 public struct WatchVersionInformation: Equatable, Hashable, Sendable {
@@ -30,6 +66,11 @@ public struct WatchVersionInformation: Equatable, Hashable, Sendable {
     /// A watch in recovery firmware (PRF) answers version and ping requests and
     /// rejects every other endpoint.
     public var isRunningRecoveryFirmware: Bool = false
+    /// The build in the watch's recovery partition. Nil when the watch could
+    /// not read one — and no proof of one on a board without a bootloader,
+    /// where the firmware reports itself here instead
+    /// (`version_copy_recovery_fw_metadata`, under `CONFIG_BOOT_NONE`).
+    public var recoveryFirmware: FirmwareBuildIdentity? = nil
     /// Nil on a watch with a single slot. An update goes to the other slot.
     public var runningFirmwareSlot: Int? = nil
     /// As the firmware spells it — `en_US`, `fr_FR`. Empty on a watch that has
@@ -194,6 +235,12 @@ public enum WatchVersionCodec {
             hardwareRevision: manufacturingRevision(frame.payload[99..<108]),
             hardwarePlatform: frame.payload[46],
             isRunningRecoveryFirmware: FirmwareFlag.recovery.isSet(in: flags),
+            // `prv_fixup_firmware_metadata` in `system_versions/service.c`
+            // swaps the timestamp on the way out; the image holds it as built.
+            recoveryFirmware: FirmwareBuildIdentity(
+                metadata: Array(frame.payload[48..<95]),
+                timestampIsBigEndian: true
+            ),
             runningFirmwareSlot: slot,
             languageLocale: frame.payload.count >= 140 ? fixedString(frame.payload[134..<140]) : "",
             languageVersion: frame.payload.count >= 142

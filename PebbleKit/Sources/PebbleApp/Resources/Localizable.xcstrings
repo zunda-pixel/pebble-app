@@ -6451,6 +6451,16 @@
         }
       }
     },
+    "The watch cannot read its recovery firmware. Keep it charged, do not restart it into recovery, and send the recovery firmware again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウォッチがリカバリーファームウェアを読み取れません。充電を保ち、リカバリーモードで再起動せずに、リカバリーファームウェアをもう一度送信してください。"
+          }
+        }
+      }
+    },
     "The watch connection failed. Move the watch closer and try again." : {
       "localizations" : {
         "ja" : {
@@ -6751,6 +6761,16 @@
         }
       }
     },
+    "The watch now holds the recovery firmware that was sent." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウォッチは送信したリカバリーファームウェアを保持しています。"
+          }
+        }
+      }
+    },
     "The watch offers its own replies until you add one here." : {
       "localizations" : {
         "ja" : {
@@ -6827,6 +6847,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ウォッチから応答がありましたが、ペアリングが時間切れになりました。もう一度接続し、確認画面が出たら両方の端末でペアリングを承認してください。"
+          }
+        }
+      }
+    },
+    "The watch restarted without installing the recovery firmware. It still holds the one it had." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウォッチはリカバリーファームウェアをインストールせずに再起動しました。以前のものを保持したままです。"
           }
         }
       }
