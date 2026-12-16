@@ -7,46 +7,43 @@ struct AddWatchSheet: View {
     // So the sheet can close the moment that watch is connected, rather than when
     // everything the app then sends it has been sent.
     @State private var watchBeingAdded: WatchID?
+    @State private var pickerFailure: FeatureFeedback?
 
-    /// Asked of the watch that was tapped rather than of `connectionState`: this
-    /// sheet scans in a loop the whole time it is open, and a scan in progress
-    /// outranks a failure there — which is how a refused connect came to leave
-    /// the screen exactly as it was.
-    ///
-    /// Not `connectionState`'s `.failed` either, which is whichever watch last
-    /// failed: a watch reconnecting in the background put its failure here as
-    /// though it were this one's. What is shown besides this watch's own is the
-    /// scan's, which is about no watch — the radio being off is news to anyone
-    /// adding one.
+    // On iOS only automatic reconnection scans. Its last failure can outlive
+    // both the pairing it was looking for and the radio being off.
     private var connectionFeedback: FeatureFeedback? {
         Self.connectionFeedback(
             watchBeingAdded: watchBeingAdded,
             connectionFailures: model.connectionFailures,
-            scanFailure: model.scanFailure
+            scanFailure: model.scanFailure,
+            usesSystemPicker: choose != nil
         )
     }
 
     static func connectionFeedback(
         watchBeingAdded: WatchID?,
         connectionFailures: [WatchID: WatchConnectionError],
-        scanFailure: WatchConnectionError?
+        scanFailure: WatchConnectionError?,
+        usesSystemPicker: Bool
     ) -> FeatureFeedback? {
         if let watchBeingAdded, let failure = connectionFailures[watchBeingAdded] {
             return .failure(failure.message)
         }
+        guard !usesSystemPicker else { return nil }
         return scanFailure.map { .failure($0.message) }
     }
 
     var body: some View {
         AddWatchContent(
             connectionFeedback: connectionFeedback,
-            managementFeedback: model.watches.feedback,
+            managementFeedback: choose == nil ? model.watches.feedback : pickerFailure,
             unknownBondedWatches: model.watches.unknownBonded,
             discoveredWatches: model.discoveredWatches,
             // The watch the reader tapped, not any watch: one of theirs
             // reconnecting in the background left every row here unpressable.
             isConnecting: watchBeingAdded.map(model.connectingWatchIDs.contains) ?? false,
             connectUnknown: { watch in
+                pickerFailure = nil
                 watchBeingAdded = watch.id
                 Task { await model.connect(to: watch) }
             },
@@ -85,7 +82,10 @@ struct AddWatchSheet: View {
         #if os(iOS)
         {
             Task {
-                guard let watch = await model.chooseWatch() else { return }
+                pickerFailure = nil
+                watchBeingAdded = nil
+                let chosen = await model.chooseWatch { pickerFailure = $0 }
+                guard let watch = chosen else { return }
                 watchBeingAdded = watch.id
                 await model.connect(to: watch)
             }

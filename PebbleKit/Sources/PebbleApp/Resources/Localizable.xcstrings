@@ -1249,6 +1249,16 @@
         }
       }
     },
+    "Bluetooth can still show notifications. To reply from your watch, allow forwarding for the apps you want to use." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth経由で通知を受信できても、ウォッチから返信するには、使いたいAppの通知転送を許可する必要があります。"
+          }
+        }
+      }
+    },
     "Bluetooth is turned off or temporarily unavailable." : {
       "localizations" : {
         "ja" : {
@@ -4039,16 +4049,6 @@
         }
       }
     },
-    "Not Supported" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "非対応"
-          }
-        }
-      }
-    },
     "Not connected" : {
       "localizations" : {
         "ja" : {
@@ -4309,6 +4309,16 @@
         }
       }
     },
+    "Pairing Required" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再ペアリングが必要"
+          }
+        }
+      }
+    },
     "Partly Allowed" : {
       "localizations" : {
         "ja" : {
@@ -4471,6 +4481,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "期間合計"
+          }
+        }
+      }
+    },
+    "Permission Needed" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "許可が必要"
           }
         }
       }
@@ -5321,6 +5341,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "設定が完了しました"
+          }
+        }
+      }
+    },
+    "Setup Failed" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定に失敗"
           }
         }
       }
@@ -7151,22 +7181,22 @@
         }
       }
     },
+    "This watch is saved in the app. To forward notifications, add it as an accessory through iOS." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このウォッチはアプリに保存されています。通知を転送するには、iOSのアクセサリとしてウォッチを追加してください。"
+          }
+        }
+      }
+    },
     "This watch started its recovery firmware. It works again once PebbleOS is installed." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "このウォッチはリカバリファームウェアで起動しています。PebbleOSをインストールすると、また使えるようになります。"
-          }
-        }
-      }
-    },
-    "This watch was added before the app paired watches through iOS. Forget it and add it again to forward notifications to it." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このウォッチは、アプリがiOS経由でウォッチをペアリングするようになる前に追加されました。通知を転送するには、登録を解除してからもう一度追加してください。"
           }
         }
       }
@@ -8001,22 +8031,22 @@
         }
       }
     },
+    "iOS couldn’t enable notification forwarding for this watch. Make sure the watch is connected and try again. If this continues, prepare a diagnostic report in Settings." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOSでこのウォッチへの通知転送を有効にできませんでした。接続を確認して、もう一度お試しください。解決しない場合は「設定」で診断レポートを作成してください。"
+          }
+        }
+      }
+    },
     "iOS does not forward notifications to this watch. It needs firmware that supports it, and outside development iOS offers this only in the EU." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "iOSはこのウォッチに通知を転送しません。対応したファームウェアが必要で、開発時を除き、iOSはこの機能をEU内でのみ提供しています。"
-          }
-        }
-      }
-    },
-    "iOS does not take this watch as one it can forward notifications to." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOSはこのウォッチを通知の転送先として扱っていません。"
           }
         }
       }

@@ -123,11 +123,16 @@ struct WatchListRow: View {
             }
             .foregroundStyle(.orange)
         case .disconnected, nil:
-            HStack {
-                Image(systemName: "applewatch.slash")
-                Text("Not connected")
+            if watch.needsPairing {
+                Label("Pairing Required", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            } else {
+                HStack {
+                    Image(systemName: "applewatch.slash")
+                    Text("Not connected")
+                }
+                .foregroundStyle(.secondary)
             }
-            .foregroundStyle(.secondary)
         }
     }
 }
@@ -177,6 +182,14 @@ struct DiscoveredWatchRow: View {
             addWatch: {},
             destination: { watch in Text(verbatim: watch.name) }
         )
+    }
+}
+
+#Preview("Pairing required") {
+    var watch = PreviewSamples.savedSummary
+    watch.needsPairing = true
+    return List {
+        WatchListRow(watch: watch)
     }
 }
 

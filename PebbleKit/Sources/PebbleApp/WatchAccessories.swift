@@ -7,6 +7,8 @@ import Foundation
 import Observation
 public import PebbleProtocol
 import UIKit
+#else
+import PebbleProtocol
 #endif
 
 /// Whether iOS forwards a watch's notifications to it through
@@ -15,15 +17,48 @@ public enum NotificationForwarding: Equatable, Sendable {
     case on
     /// Forwarding is on for the apps the reader picked in Settings.
     case someApps
+    case undetermined
     case off
-    /// The watch was paired before the app used the system's accessory setup,
-    /// so iOS has nothing to forward to.
+    /// iOS has no accessory for this saved watch, including after removal in Settings.
     case notSetUp
-    /// iOS does not take the watch as one it can forward to: the extensions
-    /// that carry notifications to it are not set up for it.
+    /// iOS rejected this accessory for forwarding, including on a working watch link.
     case unsupportedAccessory
-    /// iOS said this phone cannot take part.
     case unavailable
+
+    enum Action {
+        case allow, chooseApps, addWatch, retry
+    }
+
+    var action: Action? {
+        switch self {
+        case .undetermined: .allow
+        case .on, .someApps, .off: .chooseApps
+        case .notSetUp: .addWatch
+        case .unsupportedAccessory: .retry
+        case .unavailable: nil
+        }
+    }
+}
+
+/// A missing accessory may be a legacy watch that never went through iOS
+/// setup. Only a previously listed one is known to have been removed.
+struct WatchAccessoryHistory {
+    private(set) var knownIDs: Set<WatchID>
+    private(set) var removedIDs: Set<WatchID> = []
+
+    init(knownIDs: Set<WatchID>) {
+        self.knownIDs = knownIDs
+    }
+
+    mutating func update(listedIDs: Set<WatchID>) {
+        knownIDs.formUnion(listedIDs)
+        removedIDs = knownIDs.subtracting(listedIDs)
+    }
+
+    mutating func forget(_ id: WatchID) {
+        knownIDs.remove(id)
+        removedIDs.remove(id)
+    }
 }
 
 #if os(iOS)
@@ -40,10 +75,26 @@ final class WatchAccessories {
     struct Accessory: Equatable, Sendable {
         var id: WatchID
         var name: String
+        var isAuthorized: Bool
     }
 
     private(set) var accessories: [Accessory] = []
+    private var history = WatchAccessoryHistory(
+        knownIDs: Set(Defaults[.watchAccessoryIDs].map { WatchID($0) })
+    ) {
+        didSet {
+            if history.knownIDs != oldValue.knownIDs {
+                Defaults[.watchAccessoryIDs] = Set(history.knownIDs.map(\.rawValue))
+            }
+        }
+    }
+    var removedWatchIDs: Set<WatchID> { history.removedIDs }
     private(set) var forwarding: [WatchID: NotificationForwarding] = [:]
+    @ObservationIgnored private var forwardingRequests: [WatchID: (id: UUID, operation: ForwardingOperation)] = [:]
+
+    private enum ForwardingOperation: String {
+        case status, request, settings
+    }
 
     enum PickerError: Error {
         case alreadyShowing
@@ -92,7 +143,7 @@ final class WatchAccessories {
         await activate()
         guard !Defaults[.hasOfferedAccessoryMigration], presented == nil, picking == nil else { return }
         let items = saved
-            .filter { watch in !accessories.contains { $0.id == watch.id } }
+            .filter { watch in !removedWatchIDs.contains(watch.id) && !accessories.contains { $0.id == watch.id } }
             .compactMap(Self.migrationItem)
         guard !items.isEmpty else { return }
         await withCheckedContinuation { continuation in
@@ -122,50 +173,48 @@ final class WatchAccessories {
     /// forgotten watch stays paired to the app in Settings, and the picker will
     /// not offer it again.
     func forget(_ watchID: WatchID) async throws {
+        defer {
+            history.forget(watchID)
+            forwardingRequests[watchID] = nil
+            forwarding[watchID] = nil
+        }
         guard let accessory = asAccessory(watchID) else { return }
         try await session.removeAccessory(accessory)
-        forwarding[watchID] = nil
     }
 
     func refreshForwarding(_ watchID: WatchID) async {
-        guard let accessory = asAccessory(watchID) else {
-            await DiagnosticLog.shared.record(
-                .warning,
-                category: "forwarding",
-                message: "\(watchID) is not among the \(session.accessories.count) accessories iOS lists for the app"
-            )
-            forwarding[watchID] = .notSetUp
-            return
-        }
-        forwarding[watchID] = await Self.forwarding("status", watchID) {
-            // Made per call: the centre is not Sendable, and one kept here
-            // would have to cross from the main actor to be asked.
-            try await AccessoryNotificationCenter().forwardingStatus(for: accessory)
-        }
+        await updateForwarding(watchID, .status)
     }
 
-    /// Asks iOS to forward to the watch. The system asks the reader; nothing
-    /// here does.
     func requestForwarding(_ watchID: WatchID) async {
-        guard let accessory = asAccessory(watchID) else {
-            await DiagnosticLog.shared.record(
-                .warning,
-                category: "forwarding",
-                message: "\(watchID) is not among the \(session.accessories.count) accessories iOS lists for the app"
-            )
-            forwarding[watchID] = .notSetUp
-            return
-        }
-        forwarding[watchID] = await Self.forwarding("request", watchID) {
-            try await AccessoryNotificationCenter().requestForwarding(for: accessory)
-        }
+        await updateForwarding(watchID, .request)
     }
 
     func presentForwardingSettings(_ watchID: WatchID) async {
-        guard let accessory = asAccessory(watchID) else { return }
-        forwarding[watchID] = await Self.forwarding("settings", watchID) {
-            try await AccessoryNotificationCenter().presentSettings(for: accessory)
+        await updateForwarding(watchID, .settings)
+    }
+
+    private func updateForwarding(_ watchID: WatchID, _ operation: ForwardingOperation) async {
+        // A status read can finish after the permission sheet it preceded.
+        if let pending = forwardingRequests[watchID], pending.operation != .status { return }
+        guard let accessory = asAccessory(watchID) else {
+            forwardingRequests[watchID] = nil
+            forwarding[watchID] = .notSetUp
+            await DiagnosticLog.shared.record(
+                .warning,
+                category: "forwarding",
+                message: "\(watchID) is not among the \(session.accessories.count) accessories iOS lists for the app"
+            )
+            return
         }
+        let id = UUID()
+        forwardingRequests[watchID] = (id, operation)
+        if operation != .status { forwarding[watchID] = nil }
+        let result = await Self.forwarding(operation, watchID, accessory)
+        guard forwardingRequests[watchID]?.id == id else { return }
+        forwardingRequests[watchID] = nil
+        guard !Task.isCancelled || operation != .status else { return }
+        forwarding[watchID] = asAccessory(watchID) == nil ? .notSetUp : result
     }
 
     private func pick(_ items: [ASPickerDisplayItem]) async throws -> [Accessory] {
@@ -199,19 +248,30 @@ final class WatchAccessories {
         presented.resume()
     }
 
+    private func refreshAccessories() {
+        accessories = session.accessories.compactMap(Self.accessory)
+        history.update(listedIDs: Set(accessories.map(\.id)))
+        for id in removedWatchIDs {
+            forwardingRequests[id] = nil
+            forwarding[id] = nil
+        }
+    }
+
     private func handle(_ event: ASAccessoryEvent) {
         switch event.eventType {
         case .activated:
-            accessories = session.accessories.compactMap(Self.accessory)
+            refreshAccessories()
             activated?.resume()
             activated = nil
         case .accessoryAdded:
-            accessories = session.accessories.compactMap(Self.accessory)
+            refreshAccessories()
             if let added = event.accessory.flatMap(Self.accessory) {
+                forwardingRequests[added.id] = nil
+                forwarding[added.id] = nil
                 addedWhilePicking.append(added)
             }
         case .accessoryChanged, .accessoryRemoved:
-            accessories = session.accessories.compactMap(Self.accessory)
+            refreshAccessories()
         case .pickerDidPresent:
             if presented != nil {
                 Defaults[.hasOfferedAccessoryMigration] = true
@@ -236,7 +296,11 @@ final class WatchAccessories {
 
     private static func accessory(_ accessory: ASAccessory) -> Accessory? {
         accessory.bluetoothIdentifier.map {
-            Accessory(id: WatchID($0.uuidString), name: accessory.displayName)
+            Accessory(
+                id: WatchID($0.uuidString),
+                name: accessory.displayName,
+                isAuthorized: accessory.state == .authorized
+            )
         }
     }
 
@@ -264,26 +328,31 @@ final class WatchAccessories {
     }
 
     private static func forwarding(
-        _ asked: String,
-        _ watchID: WatchID,
-        _ ask: () async throws -> ForwardingDecision
+        _ operation: ForwardingOperation, _ watchID: WatchID, _ accessory: ASAccessory
     ) async -> NotificationForwarding {
+        let authorized = accessory.state == .authorized
+        let pairingLE = accessory.descriptor.supportedOptions.contains(.bluetoothPairingLE)
+        let context = "\(operation.rawValue) for \(watchID) (authorized=\(authorized), pairingLE=\(pairingLE))"
         do {
-            let decision = try await ask()
-            await DiagnosticLog.shared.record(
-                category: "forwarding",
-                message: "\(asked) for \(watchID): \(decision)"
-            )
+            let center = AccessoryNotificationCenter()
+            let decision = switch operation {
+            case .status: try await center.forwardingStatus(for: accessory)
+            case .request: try await center.requestForwarding(for: accessory)
+            case .settings: try await center.presentSettings(for: accessory)
+            }
+            await DiagnosticLog.shared.record(category: "forwarding", message: "\(context): \(decision)")
             return switch decision {
             case .allow: .on
             case .limited: .someApps
-            default: .off
+            case .undetermined: .undetermined
+            case .deny: .off
+            @unknown default: .unavailable
             }
         } catch {
             await DiagnosticLog.shared.record(
                 .error,
                 category: "forwarding",
-                message: "\(asked) for \(watchID) failed: \(String(describing: error))"
+                message: "\(context) failed: \(String(describing: error))"
             )
             return error as? AccessoryError == .unsupportedAccessory ? .unsupportedAccessory : .unavailable
         }
