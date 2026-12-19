@@ -5,11 +5,44 @@ import SwiftUI
 import Testing
 import ZIPFoundation
 @testable import PebbleApp
+#if os(macOS)
+import AppKit
+#endif
 
 /// Choosing and starting a firmware update.
 @Suite
 @MainActor
 struct FirmwareLifecycleTests {
+    #if os(macOS)
+    @Test(arguments: [false, true])
+    func softwareUpdateLaysOutBeforeTheCatalogueArrives(inRecovery: Bool) {
+        let content = FirmwareContent(
+            installedVersion: inRecovery ? "v4.9.142" : "v4.48.0",
+            isConnected: true,
+            isRunningRecoveryFirmware: inRecovery,
+            availableRelease: nil,
+            downloadedFirmware: nil,
+            journal: nil,
+            progress: nil,
+            feedback: nil,
+            requiresConfirmation: false,
+            checkForUpdates: {},
+            download: {},
+            installDownloaded: {},
+            installFile: { _ in },
+            confirmRecovery: {},
+            resume: {},
+            cancel: {},
+            discard: {}
+        )
+        // The grouped form visits its sections during layout, not at initialization.
+        let host = NSHostingView(rootView: NavigationStack { content })
+        host.frame = NSRect(x: 0, y: 0, width: 815, height: 560)
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize.height > 0)
+    }
+    #endif
+
     private func makeModel(client: any WatchClient, directory: URL, watchStore: SavedWatchStore? = nil) -> AppModel {
         AppModel(
             client: client,
@@ -19,7 +52,14 @@ struct FirmwareLifecycleTests {
         )
     }
 
-    private func watch(_ id: String = "watch-1") -> ConnectedWatch {
+    private nonisolated static let oldRecovery = FirmwareBuildIdentity(
+        timestamp: 1_700_000_000, versionTag: "v4.9.142", commit: "0123abc"
+    )
+    private nonisolated static let newRecovery = FirmwareBuildIdentity(
+        timestamp: 1_797_340_992, versionTag: "v4.48.0", commit: "b2b777d"
+    )
+
+    private func watch(_ id: String = "watch-1", recovery: FirmwareBuildIdentity? = nil) -> ConnectedWatch {
         ConnectedWatch(
             id: WatchID(id),
             name: "My Pebble",
@@ -28,9 +68,45 @@ struct FirmwareLifecycleTests {
             version: WatchVersionInformation(
                 firmwareVersion: "v4.9.142",
                 serialNumber: nil,
-                hardwarePlatform: 18
+                hardwarePlatform: 18,
+                recoveryFirmware: recovery
             )
         )
+    }
+
+    /// Stages a recovery install the way choosing its file does.
+    private func stage(
+        recovery: FirmwareBuildIdentity,
+        for watchID: WatchID,
+        on model: AppModel,
+        in directory: URL
+    ) async throws -> PBZFirmwarePackage {
+        // `FirmwareMetadata` as an image ends with it: little-endian
+        // timestamp, 32-byte tag, 8-byte commit, flags, platform, version 1.
+        var metadata = [UInt8](repeating: 0, count: 47)
+        metadata.replaceSubrange(0..<4, with: (0..<4).map { UInt8(truncatingIfNeeded: recovery.timestamp >> ($0 * 8)) })
+        metadata.replaceSubrange(4..<(4 + recovery.versionTag.utf8.count), with: Array(recovery.versionTag.utf8))
+        metadata.replaceSubrange(36..<(36 + recovery.commit.utf8.count), with: Array(recovery.commit.utf8))
+        metadata[44] = 0x01
+        metadata[45] = 18
+        metadata[46] = 1
+        let archive = try makeFirmwareArchive(
+            in: directory,
+            versionTag: recovery.versionTag,
+            type: "recovery",
+            firmware: Data([4, 3, 2, 1] + metadata)
+        )
+        let package = try PBZFirmwareImporter.load(from: archive, board: .obelixPVT)
+        try await model.pendingFirmwareUpdateStore.save(FirmwareUpdateJournal(
+            watchID: watchID,
+            board: .obelixPVT,
+            previousVersion: nil,
+            targetVersion: recovery.versionTag,
+            packageFileName: try await model.firmwarePackageStore.fileName(keeping: archive),
+            packageSHA256: package.sha256,
+            expectedRecovery: FirmwareBuildIdentity(endOfImage: package.firmware)
+        ))
+        return package
     }
 
     /// Stages an update the way choosing a file does: the package kept in the
@@ -303,7 +379,8 @@ struct FirmwareLifecycleTests {
         client.nextFirmwareTransferEndsWithTheLink = true
 
         let transfer = Task { try await model.performFirmwareUpdate(package, on: connection) }
-        while model.firmwareUpdateTask == nil { try await Task.sleep(for: .milliseconds(5)) }
+        // The transfer task can exist before the client is waiting for a disconnect.
+        while client.nextFirmwareTransferEndsWithTheLink { try await Task.sleep(for: .milliseconds(5)) }
         await model.discardPendingFirmwareUpdate(watchID: watchID)
 
         #expect(client.disconnectedWatches.map(\.id) == [watchID])
@@ -319,6 +396,58 @@ struct FirmwareLifecycleTests {
     }
 
     /// Stopping one watch's update is no business of another watch's transfer.
+    @Test
+    func aRecoveryInstallIsConfirmedByTheRecoveryFirmwareTheWatchReports() async throws {
+        let client = MockWatchClient()
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = makeModel(client: client, directory: directory)
+        let connection = WatchConnection(client: client, watch: watch(recovery: Self.oldRecovery))
+        let package = try await stage(recovery: Self.newRecovery, for: watch().id, on: model, in: directory)
+
+        try await model.performFirmwareUpdate(package, on: connection)
+        #expect(try await model.pendingFirmwareUpdateStore.journal(for: watch().id)?.phase == .awaitingRestart)
+
+        // The battery level, over the link the install was sent on.
+        await model.recordConnectedWatch(watch(recovery: Self.oldRecovery))
+        #expect(model.firmware[watch().id].journal?.phase == .awaitingRestart)
+
+        model.clearBusyOperationState(on: connection)
+        await model.recordConnectedWatch(watch(recovery: Self.newRecovery))
+
+        #expect(model.firmware[watch().id].journal == nil)
+        #expect(model.firmware[watch().id].feedback?.isFailure == false)
+        #expect(try await model.pendingFirmwareUpdateStore.journal(for: watch().id) == nil)
+    }
+
+    @Test(arguments: [FirmwareLifecycleTests.oldRecovery, nil])
+    func aRecoveryInstallTheWatchDidNotMakeCanBeTriedAgain(reported: FirmwareBuildIdentity?) async throws {
+        let client = MockWatchClient()
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = makeModel(client: client, directory: directory)
+        let connection = WatchConnection(client: client, watch: watch(recovery: Self.oldRecovery))
+        let package = try await stage(recovery: Self.newRecovery, for: watch().id, on: model, in: directory)
+        try await model.performFirmwareUpdate(package, on: connection)
+
+        model.clearBusyOperationState(on: connection)
+        await model.recordConnectedWatch(watch(recovery: reported))
+
+        #expect(model.firmware[watch().id].journal?.phase == .failed)
+        #expect(model.firmware[watch().id].feedback?.isFailure == true)
+        let kept = try #require(try await model.pendingFirmwareUpdateStore.journal(for: watch().id))
+        #expect(kept.phase == .failed)
+        #expect(try await model.pendingFirmwareUpdateStore.package(for: kept) == package)
+
+        // The synchronization that follows a connection leaves that verdict up.
+        let verdict = model.firmware[watch().id].feedback
+        await model.resumePendingFirmwareUpdate(
+            on: WatchConnection(client: client, watch: watch(recovery: reported))
+        )
+        #expect(model.firmware[watch().id].feedback == verdict)
+        #expect(client.installedFirmwarePackages.count == 1)
+    }
+
     @Test
     func stoppingOneWatchsUpdateLeavesAnothersTransferRunning() async throws {
         let client = SuspendingWatchClient()
@@ -378,17 +507,21 @@ struct FirmwareLifecycleTests {
         await model.discardPendingFirmwareUpdate(watchID: away)
     }
 
-    private func makeFirmwareArchive(in directory: URL, versionTag: String? = nil) throws -> URL {
+    private func makeFirmwareArchive(
+        in directory: URL,
+        versionTag: String? = nil,
+        type: String = "normal",
+        firmware: Data = Data([4, 3, 2, 1])
+    ) throws -> URL {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appending(path: "firmware-\(UUID().uuidString).pbz")
         let archive = try Archive(url: url, accessMode: .create)
-        let firmware = Data([4, 3, 2, 1])
         let manifest = Data("""
         {
           "manifestVersion": 1,
           "firmware": {
             "name": "firmware.bin",
-            "type": "normal",
+            "type": "\(type)",
             "hwrev": "\(WatchBoard.obelixPVT.rawValue)",
             "size": \(firmware.count),
             "crc": \(PebbleCRC32.calculate([UInt8](firmware)))\(versionTag.map { ",\n    \"versionTag\": \"\($0)\"" } ?? "")

@@ -16,10 +16,15 @@ struct IOSRootView: View {
                 Tab(value: section) {
                     NavigationStack {
                         SectionContent(section: section, model: model)
+                        // Not a `.status` toolbar item: beside the tab bar it
+                        // shrinks to a bare icon that reads as a button.
+                        .navigationSubtitle(model.connectionState.statusText)
                         .toolbar {
-                            ToolbarItem(placement: .status) {
-                                ConnectionStatusBanner(state: model.connectionState) {
-                                    Task { await model.disconnect() }
+                            if case .reconnecting = model.connectionState {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("Stop Reconnecting", role: .cancel) {
+                                        Task { await model.disconnect() }
+                                    }
                                 }
                             }
                         }

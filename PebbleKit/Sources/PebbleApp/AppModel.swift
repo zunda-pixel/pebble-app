@@ -64,9 +64,7 @@ public final class AppModel {
     @ObservationIgnored var connectionAttempts: [WatchID: UUID] = [:]
     @ObservationIgnored var watchHistoryCouldNotBeSaved = false
     @ObservationIgnored var startup: Task<Void, Never>?
-    /// Why the last scan could not look — the radio off or refused. Nothing to
-    /// do with any one watch, which is what lets the Add Watch sheet show it
-    /// beside a watch's own failure without showing another watch's.
+    /// Why the scanner could not look. The system picker has its own errors.
     public internal(set) var scanFailure: WatchConnectionError?
     /// What the banner says went wrong when nothing is connected: the last
     /// scan, connect or link to fail, whichever watch it was.
@@ -296,6 +294,9 @@ public final class AppModel {
     /// Whether the health data arriving answers the reader's own request.
     @ObservationIgnored var isHealthSyncRequestedByReader = false
     @ObservationIgnored var firmwareUpdateTask: Task<Void, any Error>?
+    /// Recovery installs sent over a link that has not dropped since: the
+    /// watch has yet to restart, so what it says it holds is still the old one.
+    @ObservationIgnored var recoveryInstallsAwaitingLinkDrop: Set<WatchID> = []
     /// Which `performFirmwareUpdate` call holds the one update that may run.
     /// Taken before its first suspension, where `firmwareUpdateTask` can only be
     /// set after several.
@@ -499,9 +500,7 @@ public final class AppModel {
         }
         // Last: it waits for every watch it connects to, and nothing above
         // needs a watch.
-        if watches.saved.contains(where: \.automaticallyConnects) {
-            await scan()
-        }
+        await reconnectSavedWatches(authorizedIDs: authorizedAccessoryIDs)
     }
 
     public func applicationDidBecomeActive() async {
@@ -519,10 +518,36 @@ public final class AppModel {
             await flushPendingAppMessages()
             await synchronizeTimeline()
         } else if !isScanning, connectingWatchIDs.isEmpty, connections.isEmpty {
-            if watches.saved.contains(where: \.automaticallyConnects) {
-                await scan()
-            }
+            await reconnectSavedWatches(authorizedIDs: authorizedAccessoryIDs)
         }
+    }
+
+    /// An authorized accessory already has a Bluetooth identifier. Looking it
+    /// up directly keeps a failed background scan from blocking its connection.
+    func reconnectSavedWatches(authorizedIDs: Set<WatchID>) async {
+        guard !isScanning else { return }
+        let saved = watches.saved.filter { shouldAutomaticallyConnect($0) }
+        guard !saved.isEmpty else { return }
+        guard saved.allSatisfy({ authorizedIDs.contains($0.id) }) else {
+            await scan()
+            return
+        }
+        await connectTogether(saved.map(\.connectionTarget))
+    }
+
+    func needsPairing(_ watchID: WatchID) -> Bool {
+        #if os(iOS)
+        if watchAccessories.removedWatchIDs.contains(watchID) { return true }
+        #endif
+        switch connectionFailures[watchID] {
+        case .pairingRemovedByWatch, .pairingTimedOut: return true
+        default: return false
+        }
+    }
+
+    // Keep the preference so it takes effect again after an explicit connection.
+    private func shouldAutomaticallyConnect(_ watch: SavedWatch) -> Bool {
+        watch.automaticallyConnects && !needsPairing(watch.id)
     }
 
     public func scan() async {
@@ -547,11 +572,16 @@ public final class AppModel {
             discoveredWatches = scanned.filter { !connectedIDs.contains($0.id) }
             scanFailure = nil
             automaticTargets = discoveredWatches.filter { discovered in
-                watches.saved.contains { $0.id == discovered.id && $0.automaticallyConnects }
+                watches.saved.contains { $0.id == discovered.id && shouldAutomaticallyConnect($0) }
             }
         } catch let error as WatchConnectionError {
             // Another scan already looking is not the radio failing to.
-            if error != .scanAlreadyInProgress { scanFailure = error }
+            if error != .scanAlreadyInProgress, scanFailure != error {
+                scanFailure = error
+                Task {
+                    await DiagnosticLog.shared.record(.warning, category: "scan", message: error.logDescription)
+                }
+            }
             if connections.isEmpty {
                 lastConnectionError = error
             }
@@ -566,7 +596,11 @@ public final class AppModel {
         // a network round trip among it — and the second watch waited for the
         // first's.
         isScanning = false
-        let connects = automaticTargets.map { watch in
+        await connectTogether(automaticTargets.map(\.connectionTarget))
+    }
+
+    private func connectTogether(_ watches: [WatchConnectionTarget]) async {
+        let connects = watches.map { watch in
             Task { await self.connect(to: watch) }
         }
         for connect in connects { await connect.value }
@@ -625,6 +659,7 @@ public final class AppModel {
                 return
             }
             lastConnectionError = nil
+            scanFailure = nil
             connectionFailures[watch.id] = nil
             let connection = WatchConnection(
                 client: connectionClient,
@@ -669,6 +704,7 @@ public final class AppModel {
     /// Drops the work a watch was in the middle of when its link went, and the
     /// library operation that was driving it.
     func clearBusyOperationState(on connection: WatchConnection) {
+        recoveryInstallsAwaitingLinkDrop.remove(connection.watch.id)
         connection.cancelApplicationFetch()
         connection.endTransfer()
         watchesAwaitingApplicationSynchronization.insert(connection.watch.id)
@@ -821,9 +857,6 @@ public final class AppModel {
     // and drops the link a few seconds after connecting.
     func synchronizeEverything(on connection: WatchConnection) async {
         if connection.watch.isRunningRecoveryFirmware {
-            watches.feedback = .failure(
-                "This watch started its recovery firmware. It works again once PebbleOS is installed."
-            )
             await DiagnosticLog.shared.record(
                 .error,
                 category: "connection",

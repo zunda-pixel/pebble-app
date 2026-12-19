@@ -12,6 +12,10 @@ extension CoreBluetoothWatchClient {
             }
             return
         }
+        if link.isRestoringSubscription {
+            link.pendingGattWrites.append(Data(bytes))
+            return
+        }
         guard let characteristic = link.activeWriteCharacteristic else {
             throw WatchConnectionError.protocolNegotiationFailed
         }
@@ -20,6 +24,7 @@ extension CoreBluetoothWatchClient {
     }
 
     func flushWrites(to peripheral: CBPeripheral, characteristic: CBCharacteristic) {
+        guard !link.isRestoringSubscription else { return }
         while peripheral.canSendWriteWithoutResponse,
               !link.pendingGattWrites.isEmpty {
             let value = link.pendingGattWrites.removeFirst()

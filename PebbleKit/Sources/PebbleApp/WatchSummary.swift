@@ -22,6 +22,7 @@ struct WatchSummary: Identifiable, Equatable {
     var isRunningRecoveryFirmware: Bool = false
     var phase: WatchConnectionPhase?
     var isSaved: Bool = false
+    var needsPairing: Bool = false
     var automaticallyConnects: Bool = false
     var isConnecting: Bool = false
     var lastConnectedAt: Date?
@@ -46,6 +47,7 @@ extension WatchSummary {
             isRunningRecoveryFirmware: connection?.watch.isRunningRecoveryFirmware == true,
             phase: connection?.phase,
             isSaved: saved != nil,
+            needsPairing: connection == nil && appModel.needsPairing(watchID),
             automaticallyConnects: saved?.automaticallyConnects ?? false,
             isConnecting: appModel.connectingWatchIDs.contains(watchID),
             lastConnectedAt: saved?.lastConnectedAt

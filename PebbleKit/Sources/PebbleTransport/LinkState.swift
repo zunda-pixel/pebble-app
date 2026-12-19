@@ -18,15 +18,17 @@ struct LinkState {
     var activeWriteCharacteristic: CBCharacteristic?
     var activeBatteryCharacteristic: CBCharacteristic?
     var activePairingTriggerCharacteristic: CBCharacteristic?
+    var needsPairingServiceRefresh = false
     var ppogNotifyCharacteristicToSubscribe: CBCharacteristic?
+    private(set) var isRestoringSubscription = false
     var pairingTimeoutTask: Task<Void, Never>?
     var subscriptionWatchdog: Task<Void, Never>?
     var hasRepublishedForThisLink = false
-    /// Set once this link has been given up on for services that cannot carry
-    /// the protocol, which several separate callbacks can each find.
-    var hasGivenUpOnTheWatchsServices = false
-    /// How long a bonded watch has left to publish its own protocol service
-    /// where the phone cannot host one.
+    /// Several callbacks can report the failure of the same handshake.
+    var hasGivenUpOnHandshake = false
+    // The firmware can defer Service Changed for ten seconds after subscription.
+    static let protocolServiceWait: Duration = .seconds(12)
+    private(set) var protocolServiceFailure: WatchConnectionError?
     var protocolServiceDeadline: Task<Void, Never>?
     var ppogSession: PPoGSession?
     var frameDecoder = PebbleProtocolFrameDecoder()
@@ -45,6 +47,42 @@ struct LinkState {
     /// minute later.
     var sessionRestartTimeoutTask: Task<Void, Never>?
     var latestBatteryLevel: Int?
+
+    /// A Service Changed indication invalidates both characteristics, even when the
+    /// replacement service has the same UUID. The session's windows still belong to the link.
+    mutating func invalidateProtocolService() {
+        guard setup.transport == .reversed else { return }
+        activeWriteCharacteristic = nil
+        ppogNotifyCharacteristicToSubscribe = nil
+        if ppogSession != nil {
+            isRestoringSubscription = true
+        } else {
+            setup.forgetResetComplete()
+        }
+    }
+
+    var canSubscribeToProtocol: Bool {
+        setup.mayStartProtocol && (ppogSession == nil || isRestoringSubscription)
+    }
+
+    /// An unusable cached service can be found before the pairing response.
+    /// Remember it then, but start the clock only after bonding.
+    mutating func needsServiceDeadline(for failure: WatchConnectionError) -> Bool {
+        guard ppogSession == nil, !hasGivenUpOnHandshake else { return false }
+        // A service with invalid handles is evidence of a stale cache even if
+        // the next discovery temporarily returns no service at all.
+        if protocolServiceFailure == nil || failure == .watchServicesOutOfDate {
+            protocolServiceFailure = failure
+        }
+        return setup.mayStartProtocol && protocolServiceDeadline == nil
+    }
+
+    mutating func endServiceWait() {
+        isRestoringSubscription = false
+        protocolServiceDeadline?.cancel()
+        protocolServiceDeadline = nil
+        protocolServiceFailure = nil
+    }
 
     /// A deadline that outlives its link tears down the healthy one that
     /// replaced it.

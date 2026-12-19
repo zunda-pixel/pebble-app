@@ -1,7 +1,46 @@
+import CoreBluetooth
 import Foundation
 import Testing
 @testable import PebbleProtocol
 @testable import PebbleTransport
+
+@Suite
+@MainActor
+struct BluetoothReadinessTests {
+    @Test func aTransientPowerLossAtStartupWaitsForTheCentral() async throws {
+        let radio = BluetoothReadiness()
+        Task { @MainActor in
+            radio.update(.resetting)
+            radio.update(.poweredOff)
+            radio.update(.poweredOn)
+        }
+        try await radio.wait(from: .unknown)
+        try await radio.wait(from: .poweredOn)
+    }
+
+    @Test func permanentRefusalsEndTheWaitAndAPowerLossHasADeadline() async {
+        let radio = BluetoothReadiness(gracePeriod: .milliseconds(10))
+        await #expect(throws: WatchConnectionError.permissionDenied) {
+            try await radio.wait(from: .unauthorized)
+        }
+        await #expect(throws: WatchConnectionError.bluetoothUnsupported) {
+            try await radio.wait(from: .unsupported)
+        }
+        await #expect(throws: WatchConnectionError.bluetoothUnavailable) {
+            try await radio.wait(from: .poweredOff)
+        }
+    }
+
+    @Test func cancellingAWaitLeavesTheNextConnectionFreeToStart() async throws {
+        let radio = BluetoothReadiness()
+        let waiting = Task { try await radio.wait(from: .unknown) }
+        await Task.yield()
+        waiting.cancel()
+        await #expect(throws: CancellationError.self) { try await waiting.value }
+        Task { @MainActor in radio.update(.poweredOn) }
+        try await radio.wait(from: .resetting)
+    }
+}
 
 /// Where a link stands between connecting and having a session: bonded or not,
 /// and which side is hosting the transport.
@@ -54,6 +93,89 @@ struct LinkSetupTests {
         setup.noteNoPairingService()
 
         #expect(setup.mayStartProtocol)
+    }
+
+    @Test
+    func changingTheWatchServiceResubscribesWithoutReopeningALiveSession() {
+        var link = LinkState()
+        _ = link.setup.apply(status(paired: true, encrypted: true))
+        _ = link.setup.claimResetComplete()
+        link.ppogSession = PPoGSession()
+        link.pendingGattWrites.append(Data([1, 2]))
+        #expect(!link.canSubscribeToProtocol)
+
+        link.invalidateProtocolService()
+        #expect(link.canSubscribeToProtocol)
+        #expect(link.isRestoringSubscription)
+        #expect(link.setup.hasSentResetComplete)
+        #expect(link.ppogSession != nil)
+
+        let deadline = Task<Void, Never> { try? await Task.sleep(for: .seconds(60)) }
+        link.protocolServiceDeadline = deadline
+        link.endServiceWait()
+        #expect(deadline.isCancelled)
+        #expect(!link.canSubscribeToProtocol)
+        #expect(!link.isRestoringSubscription)
+        #expect(link.pendingGattWrites.first == Data([1, 2]))
+    }
+
+    @Test
+    func changingServicesDuringPairingStillWaitsForTheBond() {
+        var link = LinkState()
+        link.setup.noteCheckingPairing()
+        _ = link.setup.claimResetComplete()
+        link.invalidateProtocolService()
+        #expect(!link.isRestoringSubscription)
+        #expect(!link.setup.hasSentResetComplete)
+        #expect(!link.canSubscribeToProtocol)
+        _ = link.setup.apply(status(paired: true, encrypted: true))
+        #expect(link.canSubscribeToProtocol)
+    }
+
+    @Test
+    func staleHandlesWaitForTheBondAndASecondDiscoveryCannotExtendTheDeadline() {
+        var link = LinkState()
+        link.setup.noteCheckingPairing()
+        let beforeBond = link.needsServiceDeadline(for: .watchServicesOutOfDate)
+        #expect(!beforeBond)
+        #expect(link.protocolServiceFailure == .watchServicesOutOfDate)
+
+        _ = link.setup.apply(status(paired: true, encrypted: true))
+        let afterBond = link.needsServiceDeadline(for: .watchServicesOutOfDate)
+        #expect(afterBond)
+        #expect(LinkState.protocolServiceWait > .seconds(10))
+        let deadline = Task<Void, Never> { try? await Task.sleep(for: .seconds(60)) }
+        link.protocolServiceDeadline = deadline
+        let repeated = link.needsServiceDeadline(for: .watchFirmwareTooOldForiOS)
+        #expect(!repeated)
+        #expect(link.protocolServiceFailure == .watchServicesOutOfDate)
+
+        link.endServiceWait()
+        #expect(deadline.isCancelled)
+        #expect(link.protocolServiceDeadline == nil)
+        #expect(link.protocolServiceFailure == nil)
+    }
+
+    @Test
+    func findingAnUnusableServiceChangesTheErrorAndDroppingTheLinkCancelsTheWait() {
+        var link = LinkState()
+        link.setup.noteNoPairingService()
+        let firstDiscovery = link.needsServiceDeadline(for: .watchFirmwareTooOldForiOS)
+        #expect(firstDiscovery)
+        #expect(link.protocolServiceFailure == .watchFirmwareTooOldForiOS)
+        let deadline = Task<Void, Never> { try? await Task.sleep(for: .seconds(60)) }
+        link.protocolServiceDeadline = deadline
+        let discoveredHandles = link.needsServiceDeadline(for: .watchServicesOutOfDate)
+        #expect(!discoveredHandles)
+        #expect(link.protocolServiceFailure == .watchServicesOutOfDate)
+        link.cancelDeadlines()
+        #expect(deadline.isCancelled)
+
+        link.hasGivenUpOnHandshake = true
+        link.endServiceWait()
+        let lateDiscovery = link.needsServiceDeadline(for: .watchServicesOutOfDate)
+        #expect(!lateDiscovery)
+        #expect(link.protocolServiceFailure == nil)
     }
 
     @Test

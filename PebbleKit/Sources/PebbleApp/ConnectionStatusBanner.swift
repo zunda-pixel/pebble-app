@@ -24,19 +24,7 @@ struct ConnectionStatusBanner: View {
         .background(reduceTransparency ? AnyShapeStyle(.background) : AnyShapeStyle(.regularMaterial))
     }
 
-    // A `Text` rather than a key: the failure reads as two sentences, and one of
-    // them comes from the connection layer already localized.
-    private var title: Text {
-        switch state {
-        case .idle: Text("Not connected")
-        case .scanning: Text("Scanning for watches…")
-        case .connecting: Text("Connecting…")
-        case .negotiating: Text("Setting up connection…")
-        case .connected(let watch): Text("Connected to \(watch.name)")
-        case .reconnecting: Text("Connection lost — reconnecting…")
-        case .failed(let error): Text("Connection failed. \(Text(error.message))")
-        }
-    }
+    private var title: Text { state.statusText }
 
     private var systemImage: String {
         switch state {
@@ -44,6 +32,22 @@ struct ConnectionStatusBanner: View {
         case .scanning, .connecting, .negotiating, .reconnecting: "arrow.triangle.2.circlepath"
         case .failed: "exclamationmark.triangle.fill"
         case .idle: "applewatch.slash"
+        }
+    }
+}
+
+extension WatchConnectionState {
+    // A `Text` rather than a key: the failure reads as two sentences, and one of
+    // them comes from the connection layer already localized.
+    var statusText: Text {
+        switch self {
+        case .idle: Text("Not connected")
+        case .scanning: Text("Scanning for watches…")
+        case .connecting: Text("Connecting…")
+        case .negotiating: Text("Setting up connection…")
+        case .connected(let watch): Text("Connected to \(watch.name)")
+        case .reconnecting: Text("Connection lost — reconnecting…")
+        case .failed(let error): Text("Connection failed. \(Text(error.message))")
         }
     }
 }

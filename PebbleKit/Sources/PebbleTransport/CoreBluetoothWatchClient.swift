@@ -35,10 +35,19 @@ public final class CoreBluetoothWatchClient: NSObject, WatchClient {
     static let batteryService = CBUUID(string: "180F")
     static let batteryLevelCharacteristic = CBUUID(string: "2A19")
 
+    static let watchServices: [CBUUID] = {
+        var services = [pairingService, ppogService, batteryService]
+        #if os(iOS)
+        // Include the forwarding service in diagnostics. Only the extensions use its characteristics.
+        services.append(CBUUID(string: AccessoryTransportFrame.serviceUUID))
+        #endif
+        return services
+    }()
+
     var centralManager: CBCentralManager!
     var discoveredPeripherals: [WatchID: CBPeripheral] = [:]
     var scanResults: [WatchID: DiscoveredWatch] = [:]
-    var bluetoothWaiters: [CheckedContinuation<Void, any Error>] = []
+    let bluetoothReadiness = BluetoothReadiness()
     private var scanContinuation: CheckedContinuation<[DiscoveredWatch], any Error>?
     var connectionContinuation: CheckedContinuation<ConnectedWatch, any Error>?
     /// Whoever asked for the connect that is in flight, for the phases between
@@ -130,6 +139,7 @@ public final class CoreBluetoothWatchClient: NSObject, WatchClient {
     /// A locally cancelled link arrives back as a disconnect with no error,
     /// which is indistinguishable from the watch going away.
     func cancelLink(_ peripheral: CBPeripheral, reason: String) {
+        guard centralManager.state == .poweredOn else { return }
         Task { [tag = clientTag] in
             await DiagnosticLog.shared.record(
                 category: "pairing",
@@ -228,7 +238,7 @@ public final class CoreBluetoothWatchClient: NSObject, WatchClient {
             throw WatchConnectionError.watchNotFound
         }
 
-        centralManager.stopScan()
+        stopScanIfNeeded()
         pendingWatch = WatchConnectionTarget(
             id: watch.id,
             name: peripheral.name ?? watch.name,
@@ -361,26 +371,23 @@ public final class CoreBluetoothWatchClient: NSObject, WatchClient {
 
     private func waitForBluetooth() async throws {
         startBluetooth()
-        switch centralManager.state {
-        case .poweredOn:
-            return
-        case .unauthorized:
-            throw WatchConnectionError.permissionDenied
-        case .unsupported:
-            throw WatchConnectionError.bluetoothUnsupported
-        case .poweredOff, .resetting:
-            throw WatchConnectionError.bluetoothUnavailable
-        case .unknown:
-            try await withCheckedThrowingContinuation { continuation in
-                bluetoothWaiters.append(continuation)
-            }
-        @unknown default:
+        do {
+            try await bluetoothReadiness.wait(from: centralManager.state)
+            guard centralManager.state == .poweredOn else { throw WatchConnectionError.bluetoothUnavailable }
+        } catch WatchConnectionError.bluetoothUnavailable {
+            let state = centralManager.state == .poweredOff ? "powered off" : "not ready"
+            await DiagnosticLog.shared.record(.warning, category: "bluetooth", message: "Central still \(state)")
             throw WatchConnectionError.bluetoothUnavailable
         }
     }
 
-    private func finishScan() {
+    private func stopScanIfNeeded() {
+        guard centralManager.state == .poweredOn, centralManager.isScanning else { return }
         centralManager.stopScan()
+    }
+
+    private func finishScan() {
+        stopScanIfNeeded()
         scanTimeoutTask?.cancel()
         scanTimeoutTask = nil
 
@@ -394,7 +401,7 @@ public final class CoreBluetoothWatchClient: NSObject, WatchClient {
     }
 
     func failScan(_ error: WatchConnectionError) {
-        centralManager.stopScan()
+        stopScanIfNeeded()
         scanTimeoutTask?.cancel()
         scanTimeoutTask = nil
         scanContinuation?.resume(throwing: error)

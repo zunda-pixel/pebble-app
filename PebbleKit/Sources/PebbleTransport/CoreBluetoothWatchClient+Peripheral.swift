@@ -13,17 +13,41 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
             || connectedPeripheral?.identifier == peripheral.identifier else {
             return
         }
+        if !Self.servesTheProtocolItself {
+            for service in invalidatedServices {
+                switch service.uuid {
+                case Self.ppogService:
+                    link.invalidateProtocolService()
+                    if link.isRestoringSubscription, link.protocolServiceDeadline == nil {
+                        link.protocolServiceDeadline = Task { [weak self] in
+                            try? await Task.sleep(for: LinkState.protocolServiceWait)
+                            guard !Task.isCancelled, let self, self.link.isRestoringSubscription else { return }
+                            self.cancelLink(peripheral, reason: "the replacement protocol service never subscribed")
+                        }
+                    }
+                case Self.pairingService:
+                    link.activePairingTriggerCharacteristic = nil
+                    link.needsPairingServiceRefresh = !link.setup.mayStartProtocol
+                case Self.batteryService:
+                    link.activeBatteryCharacteristic = nil
+                default:
+                    break
+                }
+            }
+        }
         Task { [tag = clientTag, uuids = invalidatedServices.map(\.uuid.uuidString)] in
             await DiagnosticLog.shared.record(
                 category: "pairing",
                 message: "[\(tag)] watch invalidated [\(uuids.joined(separator: ","))]"
             )
         }
-        peripheral.discoverServices([Self.pairingService, Self.ppogService, Self.batteryService])
+        peripheral.discoverServices(Self.watchServices)
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: (any Error)?) {
         guard error == nil else {
+            // The encrypted retry can still precede Service Changed.
+            if link.protocolServiceDeadline != nil { return }
             abortLink(
                 peripheral,
                 error: .protocolNegotiationFailed,
@@ -41,9 +65,10 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
 
         // A watch that is not bonded yet exposes only this service, so the protocol
         // one is looked for again once pairing finishes.
-        if link.setup.pairing == .unknown {
+        if link.setup.pairing == .unknown || link.needsPairingServiceRefresh {
             if let pairingService = services.first(where: { $0.uuid == Self.pairingService }) {
-                link.setup.noteCheckingPairing()
+                link.needsPairingServiceRefresh = false
+                if link.setup.pairing == .unknown { link.setup.noteCheckingPairing() }
                 Task { [tag = clientTag] in
                     await DiagnosticLog.shared.record(
                         category: "pairing",
@@ -58,7 +83,8 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
                     ],
                     for: pairingService
                 )
-            } else {
+            } else if link.setup.pairing != .pairing {
+                link.needsPairingServiceRefresh = false
                 Task { [tag = clientTag] in
                     await DiagnosticLog.shared.record(
                         category: "pairing",
@@ -73,8 +99,6 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
         // be unusable, and dropping the phone's one first would leave the link
         // with neither.
         if let service = services.first(where: { $0.uuid == Self.ppogService }) {
-            link.protocolServiceDeadline?.cancel()
-            link.protocolServiceDeadline = nil
             peripheral.discoverCharacteristics(
                 [Self.ppogNotifyCharacteristic, Self.ppogWriteCharacteristic],
                 for: service
@@ -84,8 +108,8 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
             // GATT client. It inspects the phone right after connecting and does not come
             // back for a second look.
             startForwardTransport(on: peripheral, because: "the watch hosts none")
-        } else {
-            expectTheWatchsOwnService(on: peripheral)
+        } else if link.setup.mayStartProtocol {
+            waitForProtocolService(on: peripheral, failure: .watchFirmwareTooOldForiOS)
         }
 
         if let batteryService = services.first(where: { $0.uuid == Self.batteryService }) {
@@ -101,6 +125,8 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
         didDiscoverCharacteristicsFor service: CBService,
         error: (any Error)?
     ) {
+        // A callback for an invalidated service can trail its replacement.
+        guard peripheral.services?.contains(where: { $0 === service }) == true else { return }
         if service.uuid == Self.batteryService {
             guard error == nil,
                   let characteristic = service.characteristics?.first(where: {
@@ -202,7 +228,7 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
     // Subscribing before the link is known to be bonded fails on a watch that is
     // not paired yet.
     private func startProtocolIfReady(on peripheral: CBPeripheral) {
-        guard link.setup.mayStartProtocol, link.ppogSession == nil else {
+        guard link.canSubscribeToProtocol else {
             return
         }
         switch link.setup.transport {
@@ -233,53 +259,58 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
     }
 
     private func expectTheWatchsOwnServiceIfNeeded(on peripheral: CBPeripheral) {
-        guard !Self.servesTheProtocolItself,
-              !(peripheral.services ?? []).contains(where: { $0.uuid == Self.ppogService }) else {
-            return
+        guard !Self.servesTheProtocolItself else { return }
+        if let failure = link.protocolServiceFailure {
+            waitForProtocolService(on: peripheral, failure: failure)
+        } else if !(peripheral.services ?? []).contains(where: { $0.uuid == Self.ppogService }) {
+            waitForProtocolService(on: peripheral, failure: .watchFirmwareTooOldForiOS)
         }
-        expectTheWatchsOwnService(on: peripheral)
     }
 
-    /// Where the phone cannot host the service, a watch that has none of its
-    /// own once the link is bonded is running firmware from before watches
-    /// served the protocol themselves, and can never connect here.
-    ///
-    /// Not given up on at once: a watch bonding now publishes its service as the
-    /// link is encrypted, and `didModifyServices` reports it a moment after the
-    /// bond is. Not left to the connect deadline either, which says only that
-    /// the watch did not answer, and whose reconnects cycle until the handshake
-    /// is taken to be failing.
-    private func expectTheWatchsOwnService(on peripheral: CBPeripheral) {
-        guard link.setup.mayStartProtocol else {
-            Task { [tag = clientTag] in
-                await DiagnosticLog.shared.record(
-                    category: "pairing",
-                    message: "[\(tag)] no protocol service yet; waiting for the watch to publish it"
-                )
-            }
-            return
+    /// iOS can still list the old handles until Service Changed. Rediscover
+    /// once on the encrypted link and let didModifyServices report later changes.
+    private func waitForProtocolService(on peripheral: CBPeripheral, failure: WatchConnectionError) {
+        guard pendingWatch?.id == peripheral.watchID,
+              link.needsServiceDeadline(for: failure) else { return }
+        renewHandshakeDeadline(on: peripheral)
+        Task { [tag = clientTag] in
+            await DiagnosticLog.shared.record(
+                category: "pairing",
+                message: "[\(tag)] rediscovering the watch's protocol service after \(failure.logDescription)"
+            )
         }
-        guard link.protocolServiceDeadline == nil, !link.hasGivenUpOnTheWatchsServices else { return }
         link.protocolServiceDeadline = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled, let self else { return }
-            self.link.protocolServiceDeadline = nil
-            guard !(peripheral.services ?? []).contains(where: { $0.uuid == Self.ppogService }) else { return }
+            try? await Task.sleep(for: LinkState.protocolServiceWait)
+            guard !Task.isCancelled, let self, self.pendingWatch?.id == peripheral.watchID,
+                  let failure = self.link.protocolServiceFailure else { return }
             self.giveUp(
                 on: peripheral,
-                with: .watchFirmwareTooOldForiOS,
-                because: "the watch is bonded and still hosts no protocol service of its own"
+                with: failure,
+                because: "no usable protocol service after rediscovery (\(failure.logDescription))"
             )
+        }
+        peripheral.discoverServices([Self.ppogService])
+    }
+
+    private func renewHandshakeDeadline(on peripheral: CBPeripheral) {
+        guard connectionContinuation != nil else {
+            armReconnectHandshakeDeadline(for: peripheral)
+            return
+        }
+        connectionTimeoutTask?.cancel()
+        connectionTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled else { return }
+            self?.failConnection(.connectionTimedOut)
         }
     }
 
     private func startForwardTransport(on peripheral: CBPeripheral, because reason: String) {
         guard Self.servesTheProtocolItself else {
-            giveUp(
-                on: peripheral,
-                with: .watchServicesOutOfDate,
-                because: "iOS's copy of the watch's services is out of date: \(reason)"
-            )
+            Task { [tag = clientTag] in
+                await DiagnosticLog.shared.record(.warning, category: "pairing", message: "[\(tag)] \(reason)")
+            }
+            waitForProtocolService(on: peripheral, failure: .watchServicesOutOfDate)
             return
         }
         guard link.setup.hostTransportOnPhone() else {
@@ -307,14 +338,11 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
         )
     }
 
-    /// What is left on iOS when the watch's services cannot carry the protocol
-    /// and the phone may not host it instead. Another attempt would find the same
-    /// services, so a reconnect in progress stops too.
+    /// Stop automatic reconnects when the handshake requires user action.
     private func giveUp(on peripheral: CBPeripheral, with error: WatchConnectionError, because reason: String) {
-        guard !link.hasGivenUpOnTheWatchsServices else { return }
-        link.hasGivenUpOnTheWatchsServices = true
-        link.protocolServiceDeadline?.cancel()
-        link.protocolServiceDeadline = nil
+        guard !link.hasGivenUpOnHandshake else { return }
+        link.hasGivenUpOnHandshake = true
+        link.endServiceWait()
         Task { [tag = clientTag] in
             await DiagnosticLog.shared.record(
                 .error,
@@ -433,14 +461,7 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
             link.pairingTimeoutTask?.cancel()
             link.pairingTimeoutTask = nil
             if wasPairing {
-                connectionTimeoutTask?.cancel()
-                connectionTimeoutTask = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(30))
-                    guard !Task.isCancelled else {
-                        return
-                    }
-                    self?.failConnection(.connectionTimedOut)
-                }
+                renewHandshakeDeadline(on: peripheral)
             }
             startProtocolIfReady(on: peripheral)
             expectTheWatchsOwnServiceIfNeeded(on: peripheral)
@@ -466,7 +487,22 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
             guard !Task.isCancelled else {
                 return
             }
-            self?.abortLink(peripheral, error: .connectionTimedOut, step: "waiting for the watch to be paired")
+            self?.giveUp(on: peripheral, with: .pairingTimedOut, because: "pairing did not finish within 60s")
+        }
+    }
+
+    public func peripheral(
+        _ peripheral: CBPeripheral,
+        didWriteValueFor characteristic: CBCharacteristic,
+        error: (any Error)?
+    ) {
+        guard characteristic === link.activePairingTriggerCharacteristic else { return }
+        Task { [tag = clientTag, failure = error?.localizedDescription] in
+            await DiagnosticLog.shared.record(
+                failure == nil ? .info : .warning,
+                category: "pairing",
+                message: "[\(tag)] pairing request: \(failure ?? "write acknowledged")"
+            )
         }
     }
 
@@ -482,8 +518,9 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
         }
 
         guard characteristic.uuid == Self.ppogNotifyCharacteristic,
-              error == nil,
-              characteristic.isNotifying else {
+              let service = characteristic.service,
+              peripheral.services?.contains(where: { $0 === service }) == true else { return }
+        guard error == nil, characteristic.isNotifying else {
             // A characteristic that will not turn on is the same problem as one
             // that was never there: iOS is holding handles from the database the
             // watch had last time, and a recovery firmware's database is not
@@ -498,6 +535,17 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
             return
         }
 
+        let restored = link.isRestoringSubscription
+        link.endServiceWait()
+        if link.ppogSession != nil {
+            if restored, let write = link.activeWriteCharacteristic {
+                flushWrites(to: peripheral, characteristic: write)
+                Task { [tag = clientTag] in
+                    await DiagnosticLog.shared.record(category: "pairing", message: "[\(tag)] restored protocol subscription")
+                }
+            }
+            return
+        }
         do {
             // Answering what the watch already asked for, if it got in first,
             // rather than asking again into a watch that is waiting for us.
@@ -516,6 +564,8 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
         didUpdateValueFor characteristic: CBCharacteristic,
         error: (any Error)?
     ) {
+        if !Self.servesTheProtocolItself,
+           peripheral.services?.contains(where: { $0 === characteristic.service }) != true { return }
         if characteristic.uuid == Self.batteryLevelCharacteristic {
             guard error == nil, let value = characteristic.value else {
                 return
@@ -658,6 +708,7 @@ extension CoreBluetoothWatchClient: CBPeripheralDelegate {
                     + " ours rx=\(receive) tx=\(transmit), packet size=\(packetSize)"
             )
         }
+        link.endServiceWait()
         link.ppogSession = session
         link.frameDecoder = PebbleProtocolFrameDecoder()
         connectedPeripheral = peripheral

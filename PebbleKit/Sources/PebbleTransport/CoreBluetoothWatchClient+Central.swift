@@ -1,23 +1,81 @@
 import PebbleProtocol
 public import CoreBluetooth
+import Foundation
+
+/// A new central can report a temporary power loss before it is ready.
+/// Only callers waiting to start work get this grace period. A link that
+/// was already up still has to be torn down as soon as the radio goes.
+@MainActor
+final class BluetoothReadiness {
+    private var waiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
+    private var deadline: Task<Void, Never>?
+    private let gracePeriod: Duration
+
+    init(gracePeriod: Duration = .seconds(3)) {
+        self.gracePeriod = gracePeriod
+    }
+
+    func wait(from state: CBManagerState) async throws {
+        try Task.checkCancellation()
+        guard state != .poweredOn else { return }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                waiters[id] = continuation
+                update(state)
+            }
+        } onCancel: {
+            Task { @MainActor in
+                self.waiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
+                if self.waiters.isEmpty { self.cancelDeadline() }
+            }
+        }
+    }
+
+    func update(_ state: CBManagerState) {
+        guard !waiters.isEmpty else { return }
+        switch state {
+        case .poweredOn: finish(.success(()))
+        case .unauthorized: finish(.failure(.permissionDenied))
+        case .unsupported: finish(.failure(.bluetoothUnsupported))
+        case .unknown:
+            // The system may still be asking the user for permission.
+            break
+        case .poweredOff, .resetting:
+            guard deadline == nil else { return }
+            deadline = Task { [weak self, gracePeriod] in
+                try? await Task.sleep(for: gracePeriod)
+                guard !Task.isCancelled else { return }
+                self?.finish(.failure(.bluetoothUnavailable))
+            }
+        @unknown default: finish(.failure(.bluetoothUnavailable))
+        }
+    }
+
+    private func cancelDeadline() {
+        deadline?.cancel()
+        deadline = nil
+    }
+
+    private func finish(_ result: Result<Void, WatchConnectionError>) {
+        cancelDeadline()
+        let pending = waiters
+        waiters.removeAll()
+        for waiter in pending.values { waiter.resume(with: result) }
+    }
+}
 
 extension CoreBluetoothWatchClient: CBCentralManagerDelegate {
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        let waiters = bluetoothWaiters
-        bluetoothWaiters.removeAll()
-
+        bluetoothReadiness.update(central.state)
         switch central.state {
         case .poweredOn:
-            waiters.forEach { $0.resume() }
             resumeReconnectAfterPowerOn()
         case .unauthorized:
-            waiters.forEach { $0.resume(throwing: WatchConnectionError.permissionDenied) }
             loseTheRadio(.permissionDenied)
         case .unsupported:
-            waiters.forEach { $0.resume(throwing: WatchConnectionError.bluetoothUnsupported) }
             loseTheRadio(.bluetoothUnsupported)
         case .poweredOff, .resetting:
-            waiters.forEach { $0.resume(throwing: WatchConnectionError.bluetoothUnavailable) }
             failScan(.bluetoothUnavailable)
             if connectionContinuation != nil {
                 failConnection(.bluetoothUnavailable)
@@ -32,9 +90,9 @@ extension CoreBluetoothWatchClient: CBCentralManagerDelegate {
                 }
             }
         case .unknown:
-            bluetoothWaiters.append(contentsOf: waiters)
+            break
         @unknown default:
-            waiters.forEach { $0.resume(throwing: WatchConnectionError.bluetoothUnavailable) }
+            loseTheRadio(.bluetoothUnavailable)
         }
     }
 
@@ -97,7 +155,7 @@ extension CoreBluetoothWatchClient: CBCentralManagerDelegate {
                 message: "[\(tag)] link established, discovering services"
             )
         }
-        peripheral.discoverServices([Self.pairingService, Self.ppogService, Self.batteryService])
+        peripheral.discoverServices(Self.watchServices)
     }
 
     public func centralManager(

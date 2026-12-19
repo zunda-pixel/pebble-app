@@ -235,7 +235,7 @@ extension AppModel {
         // A watch that is talking again has finished restarting, whoever opened
         // the link. Every way back in passes through here.
         watches.resetFeedback[watch.id] = nil
-        noteFirmwareUpdateFinished(on: watch)
+        await noteFirmwareUpdateFinished(on: watch)
         do {
             watches.saved = try await watchStore.record(watch)
             // Only this call's own failure is its to clear: it runs on every

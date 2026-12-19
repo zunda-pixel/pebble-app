@@ -231,23 +231,131 @@ struct PerWatchStateTests {
         #expect(AddWatchSheet.connectionFeedback(
             watchBeingAdded: added,
             connectionFailures: failures,
-            scanFailure: nil
+            scanFailure: nil,
+            usesSystemPicker: false
         ) == nil)
         #expect(AddWatchSheet.connectionFeedback(
             watchBeingAdded: nil,
             connectionFailures: failures,
-            scanFailure: nil
+            scanFailure: nil,
+            usesSystemPicker: false
         ) == nil)
         #expect(AddWatchSheet.connectionFeedback(
             watchBeingAdded: added,
             connectionFailures: failures,
-            scanFailure: .bluetoothUnavailable
+            scanFailure: .bluetoothUnavailable,
+            usesSystemPicker: false
         )?.isFailure == true)
         #expect(AddWatchSheet.connectionFeedback(
             watchBeingAdded: added,
             connectionFailures: [added: .protocolNegotiationFailed],
-            scanFailure: .bluetoothUnavailable
+            scanFailure: .bluetoothUnavailable,
+            usesSystemPicker: false
         ) == .failure(WatchConnectionError.protocolNegotiationFailed.message))
+    }
+
+    @Test func theSystemPickerIgnoresAutomaticScansButShowsTheChosenWatchsFailure() {
+        let chosen = WatchID("chosen")
+        let failures: [WatchID: WatchConnectionError] = [chosen: .pairingRemovedByWatch]
+        #expect(AddWatchSheet.connectionFeedback(
+            watchBeingAdded: nil,
+            connectionFailures: failures,
+            scanFailure: .bluetoothUnavailable,
+            usesSystemPicker: true
+        ) == nil)
+        #expect(AddWatchSheet.connectionFeedback(
+            watchBeingAdded: chosen,
+            connectionFailures: failures,
+            scanFailure: .bluetoothUnavailable,
+            usesSystemPicker: true
+        ) == .failure(WatchConnectionError.pairingRemovedByWatch.message))
+    }
+
+    @Test func aForwardingRequestRejectedByTheSystemCanBeRetriedWithoutAddingTheWatchAgain() {
+        #expect(NotificationForwarding.undetermined.action == .allow)
+        #expect(NotificationForwarding.unsupportedAccessory.action == .retry)
+        #expect(NotificationForwarding.notSetUp.action == .addWatch)
+        #expect(NotificationForwarding.unavailable.action == nil)
+    }
+
+    @Test func anExistingForwardingDecisionCanBeChangedInTheAppPicker() {
+        for decision in [NotificationForwarding.off, .someApps, .on] {
+            #expect(decision.action == .chooseApps)
+        }
+    }
+
+    @Test func aRemovedAccessoryIsRecognizedAcrossLaunchesUntilItIsPairedOrForgotten() {
+        let first = WatchID("first")
+        let second = WatchID("second")
+        let legacy = WatchID("never-registered")
+        var history = WatchAccessoryHistory(knownIDs: [])
+        history.update(listedIDs: [first, second])
+        #expect(history.removedIDs.isEmpty)
+        history.update(listedIDs: [second])
+        #expect(history.removedIDs == [first])
+
+        var relaunched = WatchAccessoryHistory(knownIDs: history.knownIDs)
+        relaunched.update(listedIDs: [second])
+        #expect(relaunched.removedIDs == [first])
+        #expect(!relaunched.removedIDs.contains(legacy))
+        relaunched.update(listedIDs: [first, second])
+        #expect(relaunched.removedIDs.isEmpty)
+        relaunched.update(listedIDs: [second])
+        relaunched.forget(first)
+        #expect(relaunched.knownIDs == [second])
+        #expect(relaunched.removedIDs.isEmpty)
+    }
+
+    @Test func anAuthorizedWatchCanReconnectWithoutScanningAndOthersStayOff() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let client = MockWatchClient()
+        let model = makeModel(directory: directory, client: client)
+        let target = watch("authorized")
+        let other = watch("disabled")
+        try await model.watchStore.record(target)
+        try await model.watchStore.record(other)
+        await model.setAutomaticallyConnects(false, watchID: other.id)
+        model.scanFailure = .bluetoothUnavailable
+
+        await model.reconnectSavedWatches(authorizedIDs: [target.id, other.id])
+
+        #expect(client.startBluetoothCount == 0)
+        #expect(model.connections.map(\.watch.id) == [target.id])
+        #expect(model.scanFailure == nil)
+    }
+
+    @Test(arguments: [WatchConnectionError.pairingRemovedByWatch, .pairingTimedOut])
+    func anIncompletePairingWaitsForAnExplicitConnectionAndKeepsItsPreference(
+        _ failure: WatchConnectionError
+    ) async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let client = MockWatchClient()
+        let model = makeModel(directory: directory, client: client)
+        let saved = try await model.watchStore.record(watch("mock-flint"))
+        let target = try #require(saved.first)
+        client.connectionFailure = failure
+        await model.scan()
+        #expect(model.connectionFailures[target.id] == failure)
+        #expect(!failure.isWorthAnotherAttempt)
+        #expect(failure.message != WatchConnectionError.connectionTimedOut.message)
+        #expect(WatchSummary(watchID: target.id, model: model).needsPairing)
+
+        client.connectionFailure = nil
+        await model.reconnectSavedWatches(authorizedIDs: [target.id])
+        await model.scan()
+        #expect(model.connections.isEmpty)
+        #expect(model.watches.saved.first?.automaticallyConnects == true)
+
+        model.scanFailure = .bluetoothUnavailable
+        await model.connect(to: UnknownBondedWatch(id: target.id, name: target.name))
+        #expect(model.connectedWatch?.id == target.id)
+        #expect(model.connectionFailures[target.id] == nil)
+        #expect(!WatchSummary(watchID: target.id, model: model).needsPairing)
+        #expect(model.scanFailure == nil)
+        #expect(model.watches.saved.count == 1)
+        #expect(model.watches.saved.first?.automaticallyConnects == true)
     }
 }
 

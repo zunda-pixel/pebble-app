@@ -34,6 +34,10 @@ public struct FirmwareUpdateJournal: Codable, Equatable, Sendable {
     public var packageSHA256: String
     public var phase: FirmwareUpdatePhase = .validated
     public var createdAt: Date = Date()
+    /// Set for a recovery install, whose result nothing else shows: the watch
+    /// copies the image into place as it restarts, and comes back running the
+    /// firmware it was running before whether or not that worked.
+    public var expectedRecovery: FirmwareBuildIdentity? = nil
 }
 
 /// Which update each watch has waiting, and where it got to.

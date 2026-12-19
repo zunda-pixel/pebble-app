@@ -7,6 +7,7 @@ struct NotificationForwardingSection: View {
     var forwarding: NotificationForwarding?
     var allow: () -> Void
     var openSettings: () -> Void
+    var addWatch: (() -> Void)?
 
     var body: some View {
         Section {
@@ -14,19 +15,27 @@ struct NotificationForwardingSection: View {
                 switch forwarding {
                 case .on: Text("On")
                 case .someApps: Text("Some Apps")
+                case .undetermined: Text("Permission Needed")
                 case .off: Text("Off")
                 case .notSetUp: Text("Not Set Up")
-                case .unsupportedAccessory: Text("Not Supported")
+                case .unsupportedAccessory: Text("Setup Failed")
                 case .unavailable: Text("Unavailable")
                 case nil: ProgressView()
                 }
             }
-            switch forwarding {
-            case .off:
+            switch forwarding?.action {
+            case .allow:
                 Button("Allow Forwarding", systemImage: "bell.badge", action: allow)
-            case .on, .someApps:
+            case .retry:
+                Button("Try Again", systemImage: "arrow.clockwise", action: allow)
                 Button("Choose Apps", systemImage: "gear", action: openSettings)
-            case .notSetUp, .unsupportedAccessory, .unavailable, nil:
+            case .chooseApps:
+                Button("Choose Apps", systemImage: "gear", action: openSettings)
+            case .addWatch:
+                if let addWatch {
+                    Button("Add Watch", systemImage: "plus", action: addWatch)
+                }
+            case nil:
                 EmptyView()
             }
         } header: {
@@ -34,14 +43,26 @@ struct NotificationForwardingSection: View {
         } footer: {
             switch forwarding {
             case .notSetUp:
-                Text("This watch was added before the app paired watches through iOS. Forget it and add it again to forward notifications to it.")
+                Text("This watch is saved in the app. To forward notifications, add it as an accessory through iOS.")
+            case .undetermined, .off:
+                Text("Bluetooth can still show notifications. To reply from your watch, allow forwarding for the apps you want to use.")
             case .unsupportedAccessory:
-                Text("iOS does not take this watch as one it can forward notifications to.")
+                Text("iOS couldn’t enable notification forwarding for this watch. Make sure the watch is connected and try again. If this continues, prepare a diagnostic report in Settings.")
             case .unavailable:
                 Text("iOS does not forward notifications to this watch. It needs firmware that supports it, and outside development iOS offers this only in the EU.")
-            default:
+            case .on, .someApps:
                 Text("iOS sends the watch its notifications encrypted, and the watch shows them in place of the ones it reads over Bluetooth itself. When you reply from the watch, it offers the reply templates in Settings › Notifications.")
+            case nil:
+                EmptyView()
             }
+        }
+    }
+}
+
+#Preview("Permission Needed") {
+    NavigationStack {
+        Form {
+            NotificationForwardingSection(forwarding: .undetermined, allow: {}, openSettings: {})
         }
     }
 }
@@ -62,15 +83,15 @@ struct NotificationForwardingSection: View {
     }
 }
 
-#Preview("Added before accessory setup") {
+#Preview("Saved without an iOS accessory") {
     NavigationStack {
         Form {
-            NotificationForwardingSection(forwarding: .notSetUp, allow: {}, openSettings: {})
+            NotificationForwardingSection(forwarding: .notSetUp, allow: {}, openSettings: {}, addWatch: {})
         }
     }
 }
 
-#Preview("Not supported") {
+#Preview("Setup Failed") {
     NavigationStack {
         Form {
             NotificationForwardingSection(forwarding: .unsupportedAccessory, allow: {}, openSettings: {})

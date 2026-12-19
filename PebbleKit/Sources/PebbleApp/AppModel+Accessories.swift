@@ -6,6 +6,14 @@ import PebbleProtocol
 #endif
 
 extension AppModel {
+    var authorizedAccessoryIDs: Set<WatchID> {
+        #if os(iOS)
+        Set(watchAccessories.accessories.filter(\.isAuthorized).map(\.id))
+        #else
+        []
+        #endif
+    }
+
     /// Opens the scanning client's radio, on iOS once AccessorySetupKit's
     /// session is up and any migration picker is showing: a central already
     /// open stops that picker appearing, and there is no second chance in the
@@ -41,26 +49,28 @@ extension AppModel {
             .map { UnknownBondedWatch(id: $0.id, name: $0.name) }
     }
 
-    /// Shows the system's picker, and returns the watch chosen in it for the
-    /// caller to connect to. Nil when none was, with the reason in
-    /// `watches.feedback` if the picker could not be shown.
     public func chooseWatch() async -> UnknownBondedWatch? {
+        await chooseWatch { watches.feedback = $0 }
+    }
+
+    /// A sheet keeps its picker error local to this attempt.
+    func chooseWatch(reportFailure: (FeatureFeedback) -> Void) async -> UnknownBondedWatch? {
         await setUpAccessories()
         do {
             let chosen = try await watchAccessories.choose()
             offerAccessoriesNotYetAdded()
-            watches.feedback = nil
             return chosen.first.map { UnknownBondedWatch(id: $0.id, name: $0.name) }
         } catch WatchAccessories.PickerError.alreadyShowing {
             return nil
         } catch {
-            watches.feedback = .failure("The system's accessory picker could not be shown.")
+            reportFailure(.failure("The system's accessory picker could not be shown."))
             return nil
         }
     }
 
     public func notificationForwarding(watchID: WatchID) -> NotificationForwarding? {
-        watchAccessories.forwarding[watchID]
+        if watchAccessories.removedWatchIDs.contains(watchID) { return .notSetUp }
+        return watchAccessories.forwarding[watchID]
     }
 
     public func refreshNotificationForwarding(watchID: WatchID) async {

@@ -1249,6 +1249,16 @@
         }
       }
     },
+    "Bluetooth can still show notifications. To reply from your watch, allow forwarding for the apps you want to use." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth経由で通知を受信できても、ウォッチから返信するには、使いたいAppの通知転送を許可する必要があります。"
+          }
+        }
+      }
+    },
     "Bluetooth is turned off or temporarily unavailable." : {
       "localizations" : {
         "ja" : {
@@ -4039,16 +4049,6 @@
         }
       }
     },
-    "Not Supported" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "非対応"
-          }
-        }
-      }
-    },
     "Not connected" : {
       "localizations" : {
         "ja" : {
@@ -4309,6 +4309,16 @@
         }
       }
     },
+    "Pairing Required" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再ペアリングが必要"
+          }
+        }
+      }
+    },
     "Partly Allowed" : {
       "localizations" : {
         "ja" : {
@@ -4471,6 +4481,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "期間合計"
+          }
+        }
+      }
+    },
+    "Permission Needed" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "許可が必要"
           }
         }
       }
@@ -5321,6 +5341,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "設定が完了しました"
+          }
+        }
+      }
+    },
+    "Setup Failed" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定に失敗"
           }
         }
       }
@@ -6421,6 +6451,16 @@
         }
       }
     },
+    "The watch cannot read its recovery firmware. Keep it charged, do not restart it into recovery, and send the recovery firmware again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウォッチがリカバリーファームウェアを読み取れません。充電を保ち、リカバリーモードで再起動せずに、リカバリーファームウェアをもう一度送信してください。"
+          }
+        }
+      }
+    },
     "The watch connection failed. Move the watch closer and try again." : {
       "localizations" : {
         "ja" : {
@@ -6721,6 +6761,16 @@
         }
       }
     },
+    "The watch now holds the recovery firmware that was sent." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウォッチは送信したリカバリーファームウェアを保持しています。"
+          }
+        }
+      }
+    },
     "The watch offers its own replies until you add one here." : {
       "localizations" : {
         "ja" : {
@@ -6787,6 +6837,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ウォッチが、保存されているPBWパッケージと一致しないアプリを要求しました。"
+          }
+        }
+      }
+    },
+    "The watch responded, but pairing timed out. Connect again and confirm pairing on both devices when prompted." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウォッチから応答がありましたが、ペアリングが時間切れになりました。もう一度接続し、確認画面が出たら両方の端末でペアリングを承認してください。"
+          }
+        }
+      }
+    },
+    "The watch restarted without installing the recovery firmware. It still holds the one it had." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウォッチはリカバリーファームウェアをインストールせずに再起動しました。以前のものを保持したままです。"
           }
         }
       }
@@ -7121,12 +7191,32 @@
         }
       }
     },
+    "This watch did not provide the Bluetooth service the iPhone app needs. If it is running recovery or older firmware, check the watch in the Pebble app on a Mac." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhoneからの接続に必要なBluetoothサービスが見つかりませんでした。リカバリーモードや古いファームウェアで起動している場合は、MacのPebbleアプリでウォッチの状態を確認してください。"
+          }
+        }
+      }
+    },
     "This watch does not have the app installed and will refuse a line for it. Install the app first." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "このウォッチにはアプリがインストールされていないため、一行を受け付けません。先にアプリをインストールしてください。"
+          }
+        }
+      }
+    },
+    "This watch is saved in the app. To forward notifications, add it as an accessory through iOS." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このウォッチはアプリに保存されています。通知を転送するには、iOSのアクセサリとしてウォッチを追加してください。"
           }
         }
       }
@@ -7141,32 +7231,12 @@
         }
       }
     },
-    "This watch was added before the app paired watches through iOS. Forget it and add it again to forward notifications to it." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このウォッチは、アプリがiOS経由でウォッチをペアリングするようになる前に追加されました。通知を転送するには、登録を解除してからもう一度追加してください。"
-          }
-        }
-      }
-    },
     "This watch's firmware does not filter notifications, so these are kept here until one that does connects." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "このウォッチのファームウェアは通知をフィルタできないため、対応したウォッチが接続するまでルールはここに保存されます。"
-          }
-        }
-      }
-    },
-    "This watch's firmware is too old to connect to the iPhone app. Update its firmware from the Pebble app on a Mac, then connect it here again." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このウォッチのファームウェアは古いため、iPhoneアプリには接続できません。MacのPebbleアプリでファームウェアをアップデートしてから、ここでもう一度接続してください。"
           }
         }
       }
@@ -7991,22 +8061,22 @@
         }
       }
     },
+    "iOS couldn’t enable notification forwarding for this watch. Make sure the watch is connected and try again. If this continues, prepare a diagnostic report in Settings." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOSでこのウォッチへの通知転送を有効にできませんでした。接続を確認して、もう一度お試しください。解決しない場合は「設定」で診断レポートを作成してください。"
+          }
+        }
+      }
+    },
     "iOS does not forward notifications to this watch. It needs firmware that supports it, and outside development iOS offers this only in the EU." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "iOSはこのウォッチに通知を転送しません。対応したファームウェアが必要で、開発時を除き、iOSはこの機能をEU内でのみ提供しています。"
-          }
-        }
-      }
-    },
-    "iOS does not take this watch as one it can forward notifications to." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOSはこのウォッチを通知の転送先として扱っていません。"
           }
         }
       }

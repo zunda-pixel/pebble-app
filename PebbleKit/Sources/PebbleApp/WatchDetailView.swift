@@ -17,6 +17,20 @@ struct WatchDetailView: View {
     @Environment(\.dismiss) private var dismiss
     /// Why Forget did not, for the screen the reader is still on.
     @State private var forgetFeedback: FeatureFeedback?
+    #if os(iOS)
+    @State private var isAddingWatch = false
+    #endif
+
+    private var connectionFeedback: FeatureFeedback? {
+        guard let error = model.connectionFailures[watchID] else { return nil }
+        #if os(iOS)
+        // Settings already removed it. Asking the reader to forget it there
+        // again would send them looking for a row that no longer exists.
+        if model.watchAccessories.removedWatchIDs.contains(watchID),
+           error == .pairingRemovedByWatch || error == .watchServicesOutOfDate { return nil }
+        #endif
+        return .failure(error.message)
+    }
 
     // A language reads best in itself, so the name is not translated.
     private var languageName: String? {
@@ -138,7 +152,8 @@ struct WatchDetailView: View {
         return NotificationForwardingSection(
             forwarding: model.notificationForwarding(watchID: watchID),
             allow: { Task { await model.requestNotificationForwarding(watchID: watchID) } },
-            openSettings: { Task { await model.openNotificationForwardingSettings(watchID: watchID) } }
+            openSettings: { Task { await model.openNotificationForwardingSettings(watchID: watchID) } },
+            addWatch: { isAddingWatch = true }
         )
         #else
         return nil
@@ -157,9 +172,15 @@ struct WatchDetailView: View {
             settingsFeedback: model.watchSettings.feedback,
             resetFeedback: model.watches.resetFeedback[watchID],
             forgetFeedback: forgetFeedback,
-            connectionFeedback: model.connectionFailures[watchID].map { .failure($0.message) },
+            connectionFeedback: connectionFeedback,
             forwardingSection: forwardingSection(isSaved: watch.isSaved),
             connect: {
+                #if os(iOS)
+                if model.watchAccessories.removedWatchIDs.contains(watchID) {
+                    isAddingWatch = true
+                    return
+                }
+                #endif
                 guard let saved = model.watches.saved.first(where: { $0.id == watchID }) else { return }
                 Task { await model.connect(to: saved) }
             },
@@ -193,7 +214,12 @@ struct WatchDetailView: View {
             diagnosticsDestination: { WatchDiagnosticsView(model: model, watchID: watchID) }
         )
         #if os(iOS)
-        .task { await model.refreshNotificationForwarding(watchID: watchID) }
+        .task(id: model.watchAccessories.accessories.contains { $0.id == watchID }) {
+            await model.refreshNotificationForwarding(watchID: watchID)
+        }
+        .sheet(isPresented: $isAddingWatch) {
+            AddWatchSheet(model: model)
+        }
         #endif
     }
 }
@@ -299,7 +325,11 @@ struct WatchDetailContent<
                     case .reconnecting:
                         Text("Reconnecting…")
                     case .disconnected, nil:
-                        Text("Not connected")
+                        if watch.needsPairing {
+                            Text("Pairing Required")
+                        } else {
+                            Text("Not connected")
+                        }
                     }
                 }
                 if watch.phase == nil, watch.isSaved {

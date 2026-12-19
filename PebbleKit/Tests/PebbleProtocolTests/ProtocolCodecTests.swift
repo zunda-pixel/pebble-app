@@ -334,6 +334,54 @@ struct ProtocolCodecTests {
         #expect(information.board == .obelixPVT)
     }
 
+    /// Offsets from `struct VersionsMessage` in PebbleOS's
+    /// `services/system_versions/service.c`: the recovery `FirmwareMetadata`
+    /// follows the running one, at 48 for 47 bytes. Its timestamp goes through
+    /// `pbl_cpu_to_be32` in `prv_fixup_firmware_metadata`; the same structure
+    /// at the end of an image is little-endian, as built. The values are the
+    /// last 47 bytes of a `qemu_pebble/m33` recovery image built from b2b777d9d
+    /// with local changes.
+    @Test func theRecoveryFirmwareTheWatchHoldsIsTheOneAnImageEndsWith() throws {
+        let tag = Array("v4.48.0-973-gb2b777d9d-dirty".utf8)
+        let commit = Array("b2b777d".utf8)
+        var onTheWire = [UInt8](repeating: 0, count: 47)
+        onTheWire.replaceSubrange(0..<4, with: [0x6B, 0x21, 0x3F, 0x40])
+        onTheWire.replaceSubrange(4..<(4 + tag.count), with: tag)
+        onTheWire.replaceSubrange(36..<(36 + commit.count), with: commit)
+        onTheWire[44] = 0x01
+        onTheWire[45] = 245
+        onTheWire[46] = 1
+        var payload = [UInt8](repeating: 0, count: 120)
+        payload[0] = 0x01
+        payload[46] = 245
+        payload.replaceSubrange(48..<95, with: onTheWire)
+        var inTheImage = onTheWire
+        inTheImage.replaceSubrange(0..<4, with: [0x40, 0x3F, 0x21, 0x6B])
+
+        let information = try WatchVersionCodec.decode(PebbleProtocolFrame(endpoint: 16, payload: payload))
+
+        let expected = FirmwareBuildIdentity(
+            timestamp: 1_797_340_992,
+            versionTag: "v4.48.0-973-gb2b777d9d-dirty",
+            commit: "b2b777d"
+        )
+        #expect(information.recoveryFirmware == expected)
+        #expect(FirmwareBuildIdentity(endOfImage: Data([9, 9, 9] + inTheImage)) == expected)
+    }
+
+    /// `prv_version_copy_flash_fw_metadata` in `system/version.c` zeroes the
+    /// metadata of a recovery partition that fails its CRC.
+    @Test func aRecoveryPartitionTheWatchCannotReadIsNoRecoveryFirmware() throws {
+        var payload = [UInt8](repeating: 0, count: 120)
+        payload[0] = 0x01
+        payload[46] = 18
+
+        let information = try WatchVersionCodec.decode(PebbleProtocolFrame(endpoint: 16, payload: payload))
+
+        #expect(information.recoveryFirmware == nil)
+        #expect(FirmwareBuildIdentity(endOfImage: Data([4, 3, 2, 1])) == nil)
+    }
+
     /// A watch that has never been through the factory step says nothing.
     ///
     /// `mfg_get_hw_version` hands back `DUMMY_HWVER` — the literal `XXXXXXXX` —

@@ -98,6 +98,8 @@ extension Defaults.Keys {
     /// Set once AccessorySetupKit's migration picker has been put in front of
     /// the reader, whatever they chose in it.
     static let hasOfferedAccessoryMigration = Key<Bool>("hasOfferedAccessoryMigration", default: false)
+    /// Watches iOS has listed for the app, including before the last launch.
+    static let watchAccessoryIDs = Key<Set<String>>("watchAccessoryIDs", default: [])
 
     /// The watchface each watch last said it was running. Per watch, because
     /// two watches can be showing different ones.

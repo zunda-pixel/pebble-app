@@ -77,45 +77,53 @@ struct FirmwareContent: View {
     }
 
     var body: some View {
+        let status = self.status
+        let progress = self.progress.flatMap { $0.totalBytes > 0 ? $0 : nil }
+
         Form {
-            Section {
-                if let status {
-                    FirmwareStatusRow(status: status)
+            // An empty section before a header can trap in the Mac's grouped form.
+            if status != nil || progress != nil || feedback != nil {
+                Section {
+                    if let status {
+                        FirmwareStatusRow(status: status)
+                    }
+                    if let progress {
+                        ProgressView(
+                            value: Double(progress.bytesSent),
+                            total: Double(progress.totalBytes)
+                        )
+                        Text(
+                            "\(Double(progress.bytesSent) / 1_048_576, format: .number.precision(.fractionLength(1))) of \(Double(progress.totalBytes) / 1_048_576, format: .number.precision(.fractionLength(1))) MB sent"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                    FeedbackBanner(feedback: feedback)
                 }
-                if let progress, progress.totalBytes > 0 {
-                    ProgressView(
-                        value: Double(progress.bytesSent),
-                        total: Double(progress.totalBytes)
-                    )
-                    Text(
-                        "\(Double(progress.bytesSent) / 1_048_576, format: .number.precision(.fractionLength(1))) of \(Double(progress.totalBytes) / 1_048_576, format: .number.precision(.fractionLength(1))) MB sent"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                FeedbackBanner(feedback: feedback)
             }
 
-            Section {
-                if let availableRelease {
-                    LabeledContent("Published", value: availableRelease.versionTag)
-                    if isNewerThanInstalled(availableRelease),
-                       downloadedFirmware?.versionTag != availableRelease.versionTag {
-                        Button("Download PebbleOS \(availableRelease.versionTag)", systemImage: "arrow.down.circle", action: download)
+            if availableRelease != nil || downloadedFirmware != nil {
+                Section {
+                    if let availableRelease {
+                        LabeledContent("Published", value: availableRelease.versionTag)
+                        if isNewerThanInstalled(availableRelease),
+                           downloadedFirmware?.versionTag != availableRelease.versionTag {
+                            Button("Download PebbleOS \(availableRelease.versionTag)", systemImage: "arrow.down.circle", action: download)
+                        }
                     }
-                }
-                if let downloadedFirmware {
-                    LabeledContent("Downloaded", value: downloadedFirmware.versionTag)
-                    // Recovery firmware is running nothing it could be newer than.
-                    if isRunningRecoveryFirmware || isNewerThanInstalled(downloadedFirmware.versionTag) {
-                        Button("Install PebbleOS \(downloadedFirmware.versionTag)", systemImage: "arrow.down.app", action: installDownloaded)
-                            .disabled(isUpdateUnderWay)
+                    if let downloadedFirmware {
+                        LabeledContent("Downloaded", value: downloadedFirmware.versionTag)
+                        // Recovery firmware is running nothing it could be newer than.
+                        if isRunningRecoveryFirmware || isNewerThanInstalled(downloadedFirmware.versionTag) {
+                            Button("Install PebbleOS \(downloadedFirmware.versionTag)", systemImage: "arrow.down.app", action: installDownloaded)
+                                .disabled(isUpdateUnderWay)
+                        }
                     }
+                } header: {
+                    Text("PebbleOS")
+                } footer: {
+                    Text("Downloading only needs the network, so it works with the watch away. Installing needs the watch, and starts as soon as it connects.")
                 }
-            } header: {
-                Text("PebbleOS")
-            } footer: {
-                Text("Downloading only needs the network, so it works with the watch away. Installing needs the watch, and starts as soon as it connects.")
             }
 
             Section {
